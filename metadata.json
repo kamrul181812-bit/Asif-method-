@@ -1,0 +1,6 @@
+{
+  "name": "Asif's Method",
+  "description": "Smart floating clipboard launcher with independent sequential paste queues per app and encrypted local storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

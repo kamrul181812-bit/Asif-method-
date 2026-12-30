@@ -1,0 +1,48 @@
+<resources>
+    <string name="app_name">Asif\'s Method</string>
+    <string name="app_tagline">Smart Floating Clipboard Launcher</string>
+    <string name="app_version_label">Version 1.0</string>
+
+    <!-- Accessibility Service -->
+    <string name="accessibility_service_label">Asif\'s Method Paste Assistant</string>
+    <string name="accessibility_service_description">Used solely when you long-press a floating shortcut to insert your saved text into the currently focused editable field. It never logs keystrokes, reads passwords, or uploads data.</string>
+
+    <!-- Foreground Service Notification -->
+    <string name="notification_channel_name">Floating Launcher</string>
+    <string name="notification_channel_desc">Keeps the floating clipboard launcher active above other apps.</string>
+    <string name="notification_title">Asif\'s Method active</string>
+    <string name="notification_text">Floating launcher ready. Tap to open controls.</string>
+    <string name="notification_action_stop">Stop</string>
+
+    <!-- Dashboard -->
+    <string name="launcher_status_on">Active</string>
+    <string name="launcher_status_off">Inactive</string>
+    <string name="floating_launcher_title">Floating Launcher</string>
+    <string name="action_add_app">Add App</string>
+    <string name="action_manage_apps">Manage Apps</string>
+    <string name="action_settings">Settings</string>
+    <string name="action_permissions">Permissions</string>
+    <string name="action_backup">Backup &amp; Restore</string>
+    <string name="action_about">About</string>
+    <string name="action_reset_all">Reset Sequences</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_app_logo">Asif\'s Method logo</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_search">Search apps</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_add_value">Add value</string>
+    <string name="cd_edit_value">Edit value</string>
+    <string name="cd_delete_value">Delete value</string>
+    <string name="cd_move_up">Move up</string>
+    <string name="cd_move_down">Move down</string>
+    <string name="cd_toggle_visibility">Toggle value visibility</string>
+    <string name="cd_delete_app">Remove app</string>
+    <string name="cd_floating_hub">Asif\'s Method floating button</string>
+    <string name="cd_page_prev">Previous shortcuts page</string>
+    <string name="cd_page_next">Next shortcuts page</string>
+    <string name="cd_reset_sequences">Reset all sequence counters</string>
+
+    <!-- Special Use FGS subtype description -->
+    <string name="fgs_special_use_subtype">User-initiated persistent floating overlay launcher allowing sequential paste into focused editable fields across apps.</string>
+</resources>

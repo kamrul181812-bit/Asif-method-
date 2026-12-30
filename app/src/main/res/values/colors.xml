@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="obsidian_bg">#060913</color>
+    <color name="navy_surface">#0F1629</color>
+    <color name="electric_blue">#38BDF8</color>
+    <color name="royal_purple">#8B5CF6</color>
+    <color name="ic_launcher_background">#090F1F</color>
+</resources>
