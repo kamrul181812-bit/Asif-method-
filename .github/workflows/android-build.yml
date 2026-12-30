@@ -1,0 +1,163 @@
+name: Android Debug APK Build
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JAVA_VERSION: '21'
+  ANDROID_PLATFORM: 'platforms;android-37.0'
+  ANDROID_BUILD_TOOLS: 'build-tools;37.0.0'
+  APK_PATH: 'app/build/outputs/apk/debug/app-debug.apk'
+  BUILD_LOG: 'build-output.log'
+
+jobs:
+  build-debug-apk:
+    name: Build Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platform and build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "platform-tools" "${ANDROID_BUILD_TOOLS}" "${ANDROID_PLATFORM}"
+          echo "Installed SDK platforms:"
+          ls -1 "${ANDROID_HOME}/platforms"
+          echo "Installed build-tools:"
+          ls -1 "${ANDROID_HOME}/build-tools"
+
+      - name: Set up Gradle with caching
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure gradlew is executable
+        shell: bash
+        run: chmod +x ./gradlew
+
+      - name: Ensure standard debug keystore is available
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "debug.keystore" ]; then
+            echo "Using existing debug.keystore."
+          elif [ -f "debug.keystore.base64" ]; then
+            echo "Decoding debug.keystore from debug.keystore.base64."
+            base64 --decode debug.keystore.base64 > debug.keystore
+          else
+            echo "Generating standard Android debug keystore (no secrets required)."
+            keytool -genkeypair \
+              -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Validate Gradle wrapper and project
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --version
+          ./gradlew --no-daemon :app:tasks --group=build --quiet
+
+      - name: Build Debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon clean assembleDebug --stacktrace 2>&1 | tee "${BUILD_LOG}"
+
+      - name: Verify APK output and publish build summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -s "${APK_PATH}" ]; then
+            echo "::error::Expected APK not found or empty at ${APK_PATH}"
+            exit 1
+          fi
+
+          APP_NAME="$(grep -oP '(?<=<string name="app_name">).*(?=</string>)' app/src/main/res/values/strings.xml | sed "s/\\\\'/'/g" | head -n1 || echo "Asif's Method")"
+          VERSION_NAME="$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1 || echo "1.0")"
+          APK_FILENAME="$(basename "${APK_PATH}")"
+          APK_SIZE_HUMAN="$(du -h "${APK_PATH}" | cut -f1)"
+          APK_SIZE_BYTES="$(wc -c < "${APK_PATH}")"
+
+          {
+            echo "## Android Build Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Build status | **SUCCESS** |"
+            echo "| Application name | ${APP_NAME} |"
+            echo "| Version | ${VERSION_NAME} |"
+            echo "| APK filename | \`${APK_FILENAME}\` |"
+            echo "| APK size | ${APK_SIZE_HUMAN} (${APK_SIZE_BYTES} bytes) |"
+            echo "| Build variant | \`debug\` |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          echo "Verified ${APK_PATH} (${APK_SIZE_HUMAN}, ${APK_SIZE_BYTES} bytes)"
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Asifs-Method-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "## Android Build Summary"
+            echo ""
+            echo "**Build status:** FAILED"
+            echo ""
+            if [ -f "${BUILD_LOG}" ]; then
+              echo "### Key error lines"
+              echo '```text'
+              grep -nE "FAILURE:|What went wrong:|Execution failed for task|e: |ERROR:|error:" "${BUILD_LOG}" | head -n 60 || tail -n 60 "${BUILD_LOG}"
+              echo '```'
+            else
+              echo "No Gradle build log was produced (failed during an earlier setup step)."
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload build diagnostics log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-diagnostics-log
+          path: build-output.log
+          if-no-files-found: ignore
+          retention-days: 7
