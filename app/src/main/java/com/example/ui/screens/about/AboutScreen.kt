@@ -91,9 +91,12 @@ fun AboutScreen(onBack: () -> Unit) {
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "• Tap the floating hub to expand/collapse shortcuts and silently reset every app's sequence to its first value.\n" +
-                                "• Long-press an app icon to silently paste its next saved value and advance only that app's counter.\n" +
-                                "• Drag the hub anywhere to dock it on the left or right edge.",
+                            text = "• Single tap the central hub logo to reset every app's sequence to its first value (does not expand or collapse).\n" +
+                                "• Tap the small chevron button beside the hub to expand or collapse shortcuts.\n" +
+                                "• Long-press the upper Island icon to start Island Setup Automation.\n" +
+                                "• Long-press the lower Work Play Store icon to run sequential app installation.\n" +
+                                "• Long-press any app shortcut to silently paste its next saved value.\n" +
+                                "• Drag the hub to dock on the left or right edge.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -101,15 +104,17 @@ fun AboutScreen(onBack: () -> Unit) {
 
                     GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = 14.dp) {
                         Text(
-                            text = "Privacy & Limitations",
+                            text = "Privacy & Android Limitations",
                             style = MaterialTheme.typography.labelLarge,
                             color = RoyalPurple
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "• All values are encrypted locally with Android Keystore AES-256-GCM.\n" +
+                            text = "• All saved values stay encrypted locally with Android Keystore AES-256-GCM.\n" +
                                 "• Zero cloud sync, analytics, or clipboard uploads.\n" +
-                                "• Some secure or custom third-party input fields block direct text insertion; in those cases values copy to clipboard automatically for manual paste.",
+                                "• System-level confirmations (Work Profile creation, device admin, Play account sign-in, or payment prompts) cannot be bypassed and pause for your approval.\n" +
+                                "• Some secure or custom input fields block direct text insertion and fall back automatically to clipboard copy.\n" +
+                                "• Work Profile visibility varies by Android/OEM build; if installation cannot be verified automatically, it is never falsely marked installed.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

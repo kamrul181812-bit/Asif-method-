@@ -62,6 +62,12 @@ class FloatingLauncherService : Service() {
                     }
                 }
             },
+            onIslandLongPressed = {
+                container.startIslandSetup()
+            },
+            onWorkPlayLongPressed = {
+                container.startWorkPlayStoreInstall()
+            },
             onHubResetTapped = {
                 serviceScope.launch(Dispatchers.IO) {
                     container.sequenceEngine.resetAll()

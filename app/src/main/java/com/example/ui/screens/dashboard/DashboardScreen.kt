@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -49,6 +51,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.automation.AutomationState
 import com.example.ui.components.AsifBackdrop
 import com.example.ui.components.AsifLogoBadge
 import com.example.ui.components.DashboardActionTile
@@ -56,6 +59,7 @@ import com.example.ui.components.GlassCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.RoyalPurple
+import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 
@@ -64,6 +68,7 @@ fun DashboardScreen(
     viewModel: DashboardViewModel,
     onAddApp: () -> Unit,
     onManageApps: () -> Unit,
+    onInstallManager: () -> Unit,
     onSettings: () -> Unit,
     onPermissions: () -> Unit,
     onBackup: () -> Unit,
@@ -134,7 +139,7 @@ fun DashboardScreen(
                         )
                     }
                     StatusPill(
-                        label = "v1.0",
+                        label = "v2.0",
                         color = ElectricBlue
                     )
                 }
@@ -269,6 +274,80 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Live automation status banner (visible only while active or awaiting user approval)
+                when (val autoState = state.automationState) {
+                    is AutomationState.Running -> {
+                        GlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            highlighted = true,
+                            contentPadding = 12.dp
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${autoState.workflowName}: ${autoState.stepLabel}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = ElectricBlue
+                                    )
+                                    if (autoState.detail.isNotBlank()) {
+                                        Text(
+                                            text = autoState.detail,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                TextButton(onClick = viewModel::stopAutomation) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Stop,
+                                        contentDescription = null,
+                                        tint = StatusDanger,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Stop", color = StatusDanger)
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+
+                    is AutomationState.WaitingForUser -> {
+                        GlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            highlighted = true,
+                            contentPadding = 12.dp
+                        ) {
+                            Text(
+                                text = "${autoState.workflowName}: Approval Needed",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = StatusWarning
+                            )
+                            Text(
+                                text = autoState.reason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+
+                    else -> Unit
+                }
+
+                // V2: App Install Manager (Work Play Store queue + Island Setup)
+                DashboardActionTile(
+                    icon = Icons.Rounded.SystemUpdateAlt,
+                    title = stringResource(R.string.action_install_manager),
+                    subtitle = "${state.installQueueCount} queued for Work Play Store",
+                    accent = ElectricBlue,
+                    onClick = onInstallManager,
+                    testTag = "nav_install_manager_button",
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 Spacer(modifier = Modifier.height(10.dp))
 

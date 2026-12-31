@@ -125,3 +125,51 @@ interface UserSettingsDao {
         return defaults
     }
 }
+
+@Dao
+interface InstallQueueDao {
+
+    @Query("SELECT * FROM install_queue_items ORDER BY sortOrder ASC, addedAt ASC")
+    fun observeAll(): Flow<List<InstallQueueItem>>
+
+    @Query("SELECT * FROM install_queue_items ORDER BY sortOrder ASC, addedAt ASC")
+    suspend fun getAll(): List<InstallQueueItem>
+
+    @Query("SELECT * FROM install_queue_items WHERE packageName = :packageName LIMIT 1")
+    suspend fun getByPackageName(packageName: String): InstallQueueItem?
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM install_queue_items")
+    suspend fun getNextSortOrder(): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(item: InstallQueueItem): Long
+
+    @Update
+    suspend fun update(item: InstallQueueItem)
+
+    @Update
+    suspend fun updateAll(items: List<InstallQueueItem>)
+
+    @Query("UPDATE install_queue_items SET status = :status, statusNote = :note, updatedAt = :now WHERE id = :id")
+    suspend fun updateStatus(id: Long, status: String, note: String, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE install_queue_items SET status = 'PENDING', statusNote = '', updatedAt = :now")
+    suspend fun resetAllStatuses(now: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM install_queue_items WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface AutomationLogDao {
+
+    @Query("SELECT * FROM automation_logs ORDER BY timestamp DESC LIMIT 40")
+    fun observeRecent(): Flow<List<AutomationLogEntry>>
+
+    @Insert
+    suspend fun insert(entry: AutomationLogEntry): Long
+
+    @Query("DELETE FROM automation_logs")
+    suspend fun clearAll()
+}
+

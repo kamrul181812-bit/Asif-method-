@@ -10,9 +10,11 @@ import androidx.room.RoomDatabase
         ConfiguredApplication::class,
         SavedValue::class,
         SequenceState::class,
-        UserSettings::class
+        UserSettings::class,
+        InstallQueueItem::class,
+        AutomationLogEntry::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -21,6 +23,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun savedValueDao(): SavedValueDao
     abstract fun sequenceStateDao(): SequenceStateDao
     abstract fun userSettingsDao(): UserSettingsDao
+    abstract fun installQueueDao(): InstallQueueDao
+    abstract fun automationLogDao(): AutomationLogDao
 
     companion object {
         const val DATABASE_NAME = "asifs_method_secure.db"

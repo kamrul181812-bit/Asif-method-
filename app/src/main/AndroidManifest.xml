@@ -15,11 +15,17 @@
     <!-- Subtle optional haptic feedback on long-press paste / reset -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- Package visibility: discover launchable installed apps without QUERY_ALL_PACKAGES -->
+    <!-- Package visibility: discover launchable apps, Island, and Play Store without QUERY_ALL_PACKAGES -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <package android:name="com.oasisfeng.island" />
+        <package android:name="com.android.vending" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="market" />
         </intent>
     </queries>
 

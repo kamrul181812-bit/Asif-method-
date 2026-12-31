@@ -1,9 +1,9 @@
 # Asif's Method — Smart Floating Clipboard Launcher
 
-**Version:** 1.0  
+**Version:** 2.0  
 **Language:** Kotlin  
 **UI:** Jetpack Compose (Material 3)  
-**Architecture:** MVVM + Room (Android Keystore AES-256-GCM encryption)  
+**Architecture:** MVVM + Room (v2 with non-destructive v1→v2 migration, Android Keystore AES-256-GCM encryption)  
 **Target SDK / Compile SDK:** 37 (`minSdk 24`, tuned for Android 13+)
 
 Asif's Method is a lightweight Android floating clipboard launcher that keeps independent sequential paste queues per installed application, stores sensitive values encrypted locally, and inserts text via AccessibilityService with automatic clipboard fallback.
@@ -73,11 +73,11 @@ Every push to `main` starts `.github/workflows/android-build.yml` on `ubuntu-lat
 1. Go to **GitHub → Actions**.
 2. Open the latest green (successful) **Android Debug APK Build** run.
 3. Scroll down to **Artifacts**.
-4. Download **`Asifs-Method-APK`** (a `.zip` containing `app-debug.apk`).
+4. Download **`Asifs-Method-V2-APK`** (a `.zip` containing `app-debug.apk`).
 
 ## 6. How to Install the APK on Android 13
 
-1. Transfer and unzip `Asifs-Method-APK.zip` on your Android 13 device (e.g., Symphony Inova 30).
+1. Transfer and unzip `Asifs-Method-V2-APK.zip` on your Android 13 device (e.g., Symphony Inova 30).
 2. Tap **`app-debug.apk`**.
 3. If prompted, allow **Install unknown apps** for your file manager or browser.
 4. Tap **Install**, then **Open**.

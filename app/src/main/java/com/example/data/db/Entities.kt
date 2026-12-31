@@ -92,3 +92,57 @@ data class UserSettings(
         const val DOCK_LEFT = "LEFT"
     }
 }
+
+/**
+ * Persistent app queue entry for Work Profile Play Store installation automation (V2).
+ */
+@Entity(
+    tableName = "install_queue_items",
+    indices = [
+        Index(value = ["packageName"], unique = true),
+        Index(value = ["sortOrder"])
+    ]
+)
+data class InstallQueueItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val packageName: String,
+    val displayName: String,
+    val sourceUrl: String = "",
+    val sortOrder: Int = 0,
+    val status: String = STATUS_PENDING,
+    val statusNote: String = "",
+    val isValidPackage: Boolean = true,
+    val addedAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    companion object {
+        const val STATUS_PENDING = "PENDING"
+        const val STATUS_INSTALLED = "INSTALLED"
+        const val STATUS_SKIPPED = "SKIPPED"
+        const val STATUS_FAILED = "FAILED"
+        const val STATUS_UNAVAILABLE = "UNAVAILABLE"
+        const val STATUS_NEEDS_APPROVAL = "NEEDS_APPROVAL"
+    }
+}
+
+/**
+ * Audit trail entry for workflow automation executions (V2).
+ * Never stores passwords, saved clipboard values, or typed text.
+ */
+@Entity(tableName = "automation_logs")
+data class AutomationLogEntry(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val workflowName: String,
+    val outcome: String,
+    val summary: String,
+    val timestamp: Long = System.currentTimeMillis()
+) {
+    companion object {
+        const val OUTCOME_SUCCESS = "SUCCESS"
+        const val OUTCOME_SKIPPED = "SKIPPED"
+        const val OUTCOME_FAILED = "FAILED"
+        const val OUTCOME_CANCELLED = "CANCELLED"
+        const val OUTCOME_NEEDS_APPROVAL = "NEEDS_APPROVAL"
+    }
+}
+

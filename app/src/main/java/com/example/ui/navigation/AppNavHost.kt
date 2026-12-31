@@ -17,6 +17,8 @@ import com.example.ui.screens.backup.BackupScreen
 import com.example.ui.screens.backup.BackupViewModel
 import com.example.ui.screens.dashboard.DashboardScreen
 import com.example.ui.screens.dashboard.DashboardViewModel
+import com.example.ui.screens.installmanager.InstallManagerScreen
+import com.example.ui.screens.installmanager.InstallManagerViewModel
 import com.example.ui.screens.manageapps.ManageAppsScreen
 import com.example.ui.screens.manageapps.ManageAppsViewModel
 import com.example.ui.screens.permissions.PermissionsScreen
@@ -30,6 +32,7 @@ object Routes {
     const val DASHBOARD = "dashboard"
     const val ADD_APP = "add_app"
     const val MANAGE_APPS = "manage_apps"
+    const val INSTALL_MANAGER = "install_manager"
     const val VALUES = "values/{packageName}"
     const val SETTINGS = "settings"
     const val PERMISSIONS = "permissions"
@@ -53,17 +56,34 @@ fun AppNavHost(
             val vm: DashboardViewModel = viewModel(
                 factory = DashboardViewModel.Factory(
                     repository = container.repository,
-                    sequenceEngine = container.sequenceEngine
+                    installQueueRepository = container.installQueueRepository,
+                    sequenceEngine = container.sequenceEngine,
+                    automationEngine = container.automationEngine
                 )
             )
             DashboardScreen(
                 viewModel = vm,
                 onAddApp = { navController.navigate(Routes.ADD_APP) },
                 onManageApps = { navController.navigate(Routes.MANAGE_APPS) },
+                onInstallManager = { navController.navigate(Routes.INSTALL_MANAGER) },
                 onSettings = { navController.navigate(Routes.SETTINGS) },
                 onPermissions = { navController.navigate(Routes.PERMISSIONS) },
                 onBackup = { navController.navigate(Routes.BACKUP) },
                 onAbout = { navController.navigate(Routes.ABOUT) }
+            )
+        }
+
+        composable(Routes.INSTALL_MANAGER) {
+            val vm: InstallManagerViewModel = viewModel(
+                factory = InstallManagerViewModel.Factory(
+                    queueRepository = container.installQueueRepository,
+                    automationEngine = container.automationEngine
+                )
+            )
+            InstallManagerScreen(
+                viewModel = vm,
+                iconCache = container.iconCache,
+                onBack = { navController.popBackStack() }
             )
         }
 

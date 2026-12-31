@@ -31,29 +31,30 @@ import android.widget.LinearLayout
 import com.example.R
 import com.example.data.db.ConfiguredApplication
 import com.example.data.db.UserSettings
+import com.example.overlay.OverlayLayoutPlanner.OverlayShortcutSlot
+import com.example.overlay.OverlayLayoutPlanner.ShortcutKind
 import com.example.util.AppIconBitmapCache
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
- * Manages the WindowManager TYPE_APPLICATION_OVERLAY floating launcher.
+ * Manages the WindowManager TYPE_APPLICATION_OVERLAY floating launcher (V2).
  *
- * Design rules:
- * - Single overlay window guaranteed (no duplicates).
- * - Lightweight native Android Views for ultra-low RAM usage.
- * - Default right-side edge dock, freely draggable and edge-snapping.
- * - Collapsed state: compact circular Asif's Method logo.
- * - Expanded state: strictly VERTICAL stack with max 3 app icons above and 3 below central logo.
- * - Pagination controls appear only when > 6 configured apps exist.
- * - ZERO sequence numbers, ZERO value labels, ZERO toast notifications on the overlay.
- * - Single tap on central logo silently resets all sequences AND toggles expand/collapse.
- * - Long press on any app icon silently executes next sequential paste for that app.
+ * Key V2 behaviour:
+ * - Balanced vertical layout supporting 1+1, 2+2, and 3+3 shortcuts around the central hub.
+ * - First upper shortcut = Island Setup Automation (long-press).
+ * - First lower shortcut = Work Play Store Install Automation (long-press).
+ * - Remaining user app shortcuts alternate above & below the hub with pagination when >4 user apps.
+ * - Single tap on central logo ONLY resets all app value sequences to their first value.
+ * - Expand/collapse is a SEPARATE dedicated chevron toggle button beside the central hub.
+ * - Draggable with smooth edge snapping; zero sequence numbers or value labels on the overlay.
  */
 class FloatingOverlayManager(
     context: Context,
     private val iconCache: AppIconBitmapCache,
     private val onAppLongPressed: (packageName: String) -> Unit,
+    private val onIslandLongPressed: () -> Unit,
+    private val onWorkPlayLongPressed: () -> Unit,
     private val onHubResetTapped: () -> Unit,
     private val onPositionCommitted: (dockSide: String, yFraction: Float) -> Unit
 ) {
@@ -65,8 +66,10 @@ class FloatingOverlayManager(
 
     private var rootView: LinearLayout? = null
     private var topContainer: LinearLayout? = null
-    private var bottomContainer: LinearLayout? = null
+    private var centerRow: LinearLayout? = null
     private var hubView: FrameLayout? = null
+    private var expandToggleView: ImageView? = null
+    private var bottomContainer: LinearLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var isAttached = false
 
@@ -92,6 +95,7 @@ class FloatingOverlayManager(
                 windowManager.addView(container, lp)
                 isAttached = true
                 applySettingsVisuals()
+                arrangeCenterRowForDockSide()
                 renderShortcutColumn()
                 positionFromSettings()
             } catch (_: Exception) {
@@ -117,8 +121,10 @@ class FloatingOverlayManager(
             isExpanded = false
             rootView = null
             topContainer = null
-            bottomContainer = null
+            centerRow = null
             hubView = null
+            expandToggleView = null
+            bottomContainer = null
             layoutParams = null
         }
     }
@@ -126,7 +132,7 @@ class FloatingOverlayManager(
     fun updateApps(newApps: List<ConfiguredApplication>) {
         mainHandler.post {
             apps = newApps
-            val totalPages = pageCount()
+            val totalPages = OverlayLayoutPlanner.totalPages(apps.size)
             if (currentPage >= totalPages) {
                 currentPage = (totalPages - 1).coerceAtLeast(0)
             }
@@ -144,6 +150,9 @@ class FloatingOverlayManager(
             settings = newSettings
             if (!isAttached) return@post
             applySettingsVisuals()
+            if (dockChanged) {
+                arrangeCenterRowForDockSide()
+            }
             if (isExpanded) {
                 renderShortcutColumn()
             }
@@ -160,11 +169,6 @@ class FloatingOverlayManager(
             if (!isAttached) return@post
             positionFromSettings()
         }
-    }
-
-    private fun pageCount(): Int {
-        if (apps.isEmpty()) return 1
-        return ceil(apps.size / PAGE_CAPACITY.toDouble()).toInt()
     }
 
     private fun createLayoutParams(): WindowManager.LayoutParams {
@@ -190,7 +194,6 @@ class FloatingOverlayManager(
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     private fun buildRootView(): LinearLayout {
         val root = LinearLayout(appContext).apply {
             orientation = LinearLayout.VERTICAL
@@ -207,7 +210,15 @@ class FloatingOverlayManager(
             clipToPadding = false
         }
 
+        val center = LinearLayout(appContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+
         val hub = createHubButton()
+        val toggle = createExpandToggleButton()
 
         val bottom = LinearLayout(appContext).apply {
             orientation = LinearLayout.VERTICAL
@@ -216,14 +227,94 @@ class FloatingOverlayManager(
             clipToPadding = false
         }
 
+        topContainer = top
+        centerRow = center
+        hubView = hub
+        expandToggleView = toggle
+        bottomContainer = bottom
+
         root.addView(top)
-        root.addView(hub)
+        root.addView(center)
         root.addView(bottom)
 
-        topContainer = top
-        hubView = hub
-        bottomContainer = bottom
+        arrangeCenterRowForDockSide()
         return root
+    }
+
+    private fun arrangeCenterRowForDockSide() {
+        val center = centerRow ?: return
+        val hub = hubView ?: return
+        val toggle = expandToggleView ?: return
+        center.removeAllViews()
+        if (settings.dockSide == UserSettings.DOCK_LEFT) {
+            center.addView(hub)
+            center.addView(toggle)
+            rootView?.gravity = Gravity.START
+            topContainer?.gravity = Gravity.START
+            bottomContainer?.gravity = Gravity.START
+        } else {
+            center.addView(toggle)
+            center.addView(hub)
+            rootView?.gravity = Gravity.END
+            topContainer?.gravity = Gravity.END
+            bottomContainer?.gravity = Gravity.END
+        }
+        updateShortcutColumnAlignment()
+    }
+
+    private fun updateShortcutColumnAlignment() {
+        val hubSize = dp(settings.buttonSizeDp.coerceIn(38, 64))
+        val iconSize = dp(settings.iconSizeDp.coerceIn(30, 52))
+        val alignMargin = ((hubSize - iconSize) / 2).coerceAtLeast(0)
+        val isLeft = settings.dockSide == UserSettings.DOCK_LEFT
+        topContainer?.setPadding(
+            if (isLeft) alignMargin else 0,
+            0,
+            if (isLeft) 0 else alignMargin,
+            0
+        )
+        bottomContainer?.setPadding(
+            if (isLeft) alignMargin else 0,
+            0,
+            if (isLeft) 0 else alignMargin,
+            0
+        )
+    }
+
+    private fun createExpandToggleButton(): ImageView {
+        val sizePx = dp(24)
+        return ImageView(appContext).apply {
+            layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
+                setMargins(dp(4), 0, dp(4), 0)
+            }
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#CC0F1629"))
+                setStroke(dp(1), Color.parseColor("#8838BDF8"))
+            }
+            elevation = dp(6).toFloat()
+            setColorFilter(Color.parseColor("#E2E8F0"))
+            contentDescription = appContext.getString(R.string.cd_toggle_expand)
+            updateExpandToggleIcon(this)
+            setOnClickListener { view ->
+                performSubtleHaptic(view, strong = false)
+                if (settings.animationsEnabled) {
+                    view.animate().scaleX(0.86f).scaleY(0.86f).setDuration(70)
+                        .withEndAction {
+                            view.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
+                        }.start()
+                }
+                toggleExpanded()
+            }
+        }
+    }
+
+    private fun updateExpandToggleIcon(target: ImageView? = expandToggleView) {
+        target?.setImageResource(
+            if (isExpanded) android.R.drawable.arrow_down_float
+            else android.R.drawable.arrow_up_float
+        )
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -307,9 +398,10 @@ class FloatingOverlayManager(
                     if (isDragging) {
                         snapToNearestEdgeAndSave()
                     } else {
+                        // V2 rule: Single tap on central hub ONLY resets all sequence counters.
+                        // It MUST NOT expand or collapse the launcher.
                         performSubtleHaptic(view, strong = false)
                         onHubResetTapped()
-                        toggleExpanded()
                     }
                     true
                 }
@@ -331,6 +423,7 @@ class FloatingOverlayManager(
     private fun toggleExpanded() {
         val oldHubCenterY = getCurrentHubCenterY()
         isExpanded = !isExpanded
+        updateExpandToggleIcon()
         renderShortcutColumn()
         rootView?.post {
             recenterAroundHubY(oldHubCenterY)
@@ -344,7 +437,7 @@ class FloatingOverlayManager(
         top.removeAllViews()
         bottom.removeAllViews()
 
-        if (!isExpanded || apps.isEmpty()) {
+        if (!isExpanded) {
             top.visibility = View.GONE
             bottom.visibility = View.GONE
             return
@@ -353,45 +446,47 @@ class FloatingOverlayManager(
         top.visibility = View.VISIBLE
         bottom.visibility = View.VISIBLE
 
-        val totalPages = pageCount()
-        val pageStart = currentPage * PAGE_CAPACITY
-        val pageApps = apps.subList(
-            pageStart.coerceAtMost(apps.size),
-            (pageStart + PAGE_CAPACITY).coerceAtMost(apps.size)
-        )
+        val planned = OverlayLayoutPlanner.planPage(apps, currentPage)
+        currentPage = planned.pageIndex
 
-        // Strictly max 3 app icons above and max 3 below the central hub logo.
-        val aboveApps = pageApps.take(MAX_PER_SIDE)
-        val belowApps = pageApps.drop(MAX_PER_SIDE).take(MAX_PER_SIDE)
-
-        if (totalPages > 1) {
+        if (planned.totalPages > 1) {
             top.addView(createPageButton(isNext = false))
         }
-        aboveApps.forEachIndexed { idx, app ->
-            top.addView(createAppIconView(app, revealOrder = aboveApps.size - idx))
+        planned.upperSlots.forEachIndexed { idx, slot ->
+            top.addView(createShortcutIconView(slot, revealOrder = planned.upperSlots.size - idx))
         }
 
-        belowApps.forEachIndexed { idx, app ->
-            bottom.addView(createAppIconView(app, revealOrder = idx + 1))
+        planned.lowerSlots.forEachIndexed { idx, slot ->
+            bottom.addView(createShortcutIconView(slot, revealOrder = idx + 1))
         }
-        if (totalPages > 1) {
+        if (planned.totalPages > 1) {
             bottom.addView(createPageButton(isNext = true))
         }
     }
 
-    private fun createAppIconView(app: ConfiguredApplication, revealOrder: Int): View {
+    private fun createShortcutIconView(slot: OverlayShortcutSlot, revealOrder: Int): View {
         val sizePx = dp(settings.iconSizeDp.coerceIn(30, 52))
+        val strokeHex = when (slot.kind) {
+            ShortcutKind.ISLAND_SETUP -> "#AA22D3EE"
+            ShortcutKind.WORK_PLAY_STORE -> "#AAA855F7"
+            ShortcutKind.USER_APP -> "#8838BDF8"
+        }
+
         val frame = FrameLayout(appContext).apply {
             layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
                 setMargins(0, dp(3), 0, dp(3))
             }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#CC0F1629"))
-                setStroke(dp(1), Color.parseColor("#8838BDF8"))
+                setColor(Color.parseColor("#DD0F1629"))
+                setStroke(dp(1), Color.parseColor(strokeHex))
             }
             elevation = dp(5).toFloat()
-            contentDescription = app.appLabel
+            contentDescription = when (slot.kind) {
+                ShortcutKind.ISLAND_SETUP -> appContext.getString(R.string.cd_island_shortcut)
+                ShortcutKind.WORK_PLAY_STORE -> appContext.getString(R.string.cd_work_play_shortcut)
+                ShortcutKind.USER_APP -> slot.label
+            }
             isLongClickable = true
             isClickable = true
         }
@@ -405,17 +500,30 @@ class FloatingOverlayManager(
                 setMargins(inset, inset, inset, inset)
             }
             scaleType = ImageView.ScaleType.FIT_CENTER
-            val bmp = iconCache.getCached(app.packageName) ?: iconCache.loadIconBlocking(app.packageName)
+            val bmp = iconCache.getCached(slot.packageName) ?: iconCache.loadIconBlocking(slot.packageName)
             if (bmp != null) {
                 setImageBitmap(bmp)
             } else {
-                setImageResource(R.drawable.ic_notification_logo)
-                setColorFilter(Color.parseColor("#38BDF8"))
+                when (slot.kind) {
+                    ShortcutKind.ISLAND_SETUP -> {
+                        setImageResource(android.R.drawable.ic_menu_compass)
+                        setColorFilter(Color.parseColor("#22D3EE"))
+                    }
+
+                    ShortcutKind.WORK_PLAY_STORE -> {
+                        setImageResource(android.R.drawable.ic_input_add)
+                        setColorFilter(Color.parseColor("#C084FC"))
+                    }
+
+                    ShortcutKind.USER_APP -> {
+                        setImageResource(R.drawable.ic_notification_logo)
+                        setColorFilter(Color.parseColor("#38BDF8"))
+                    }
+                }
             }
         }
         frame.addView(iconView)
 
-        // Subtle entrance transition when expanding
         if (settings.animationsEnabled) {
             frame.alpha = 0f
             frame.scaleX = 0.6f
@@ -424,13 +532,12 @@ class FloatingOverlayManager(
                 .alpha(1f)
                 .scaleX(1f)
                 .scaleY(1f)
-                .setStartDelay((revealOrder * 22L).coerceAtMost(90L))
-                .setDuration(150L)
+                .setStartDelay((revealOrder * 20L).coerceAtMost(80L))
+                .setDuration(140L)
                 .setInterpolator(DecelerateInterpolator())
                 .start()
         }
 
-        // Silent sequential paste on LONG PRESS ONLY (no toasts, no numbers, no labels).
         frame.setOnLongClickListener { view ->
             performSubtleHaptic(view, strong = true)
             if (settings.animationsEnabled) {
@@ -442,11 +549,14 @@ class FloatingOverlayManager(
                             }.start()
                     }.start()
             }
-            onAppLongPressed(app.packageName)
+            when (slot.kind) {
+                ShortcutKind.ISLAND_SETUP -> onIslandLongPressed()
+                ShortcutKind.WORK_PLAY_STORE -> onWorkPlayLongPressed()
+                ShortcutKind.USER_APP -> onAppLongPressed(slot.packageName)
+            }
             true
         }
 
-        // Subtle tap bounce without triggering paste (paste requires intentional long-press).
         frame.setOnClickListener { view ->
             if (settings.animationsEnabled) {
                 view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(70)
@@ -460,8 +570,8 @@ class FloatingOverlayManager(
     }
 
     private fun createPageButton(isNext: Boolean): View {
-        val btnSize = dp(26)
-        val view = ImageView(appContext).apply {
+        val btnSize = dp(24)
+        return ImageView(appContext).apply {
             layoutParams = LinearLayout.LayoutParams(btnSize, btnSize).apply {
                 setMargins(0, dp(2), 0, dp(2))
             }
@@ -480,7 +590,7 @@ class FloatingOverlayManager(
                 if (isNext) R.string.cd_page_next else R.string.cd_page_prev
             )
             setOnClickListener {
-                val pages = pageCount()
+                val pages = OverlayLayoutPlanner.totalPages(apps.size)
                 if (pages > 1) {
                     currentPage = if (isNext) (currentPage + 1) % pages else (currentPage - 1 + pages) % pages
                     renderShortcutColumn()
@@ -488,7 +598,6 @@ class FloatingOverlayManager(
                 }
             }
         }
-        return view
     }
 
     private fun applySettingsVisuals() {
@@ -506,6 +615,7 @@ class FloatingOverlayManager(
             hub.requestLayout()
         }
         hub.background = createHubBackground()
+        updateShortcutColumnAlignment()
     }
 
     private fun createHubBackground(): GradientDrawable {
@@ -524,7 +634,7 @@ class FloatingOverlayManager(
         val lp = layoutParams ?: return
         val (screenW, screenH) = getDisplayDimensions()
         val hubSize = dp(settings.buttonSizeDp.coerceIn(38, 64))
-        val viewW = rootView?.measuredWidth?.takeIf { it > 0 } ?: (hubSize + dp(8))
+        val viewW = rootView?.measuredWidth?.takeIf { it > 0 } ?: (hubSize + dp(40))
         val viewH = rootView?.height?.takeIf { it > 0 } ?: (hubSize + dp(16))
 
         val edgePadding = dp(6)
@@ -541,14 +651,14 @@ class FloatingOverlayManager(
 
     private fun getCurrentHubCenterY(): Int {
         val lp = layoutParams ?: return 300
-        val hub = hubView ?: return lp.y
-        return lp.y + hub.top + (hub.height / 2)
+        val center = centerRow ?: return lp.y
+        return lp.y + center.top + (center.height / 2)
     }
 
     private fun recenterAroundHubY(targetHubCenterY: Int) {
         val lp = layoutParams ?: return
-        val hub = hubView ?: return
-        val hubOffset = hub.top + (hub.height / 2)
+        val center = centerRow ?: return
+        val hubOffset = center.top + (center.height / 2)
         lp.y = targetHubCenterY - hubOffset
         safeUpdateLayout(lp)
     }
@@ -584,6 +694,7 @@ class FloatingOverlayManager(
         if (!settings.animationsEnabled) {
             lp.x = targetX
             safeUpdateLayout(lp)
+            arrangeCenterRowForDockSide()
             onPositionCommitted(dockSide, yFraction)
             return
         }
@@ -600,6 +711,8 @@ class FloatingOverlayManager(
             }
             start()
         }
+        settings = settings.copy(dockSide = dockSide, buttonYFraction = yFraction)
+        arrangeCenterRowForDockSide()
         onPositionCommitted(dockSide, yFraction)
     }
 
@@ -614,6 +727,7 @@ class FloatingOverlayManager(
 
     private fun refreshLayout() {
         applySettingsVisuals()
+        arrangeCenterRowForDockSide()
         renderShortcutColumn()
         clampWithinScreen()
     }
@@ -668,9 +782,4 @@ class FloatingOverlayManager(
         value.toFloat(),
         appContext.resources.displayMetrics
     ).roundToInt()
-
-    private companion object {
-        const val MAX_PER_SIDE = 3
-        const val PAGE_CAPACITY = 6
-    }
 }
