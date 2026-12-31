@@ -39,19 +39,56 @@ jobs:
           distribution: 'temurin'
           java-version: ${{ env.JAVA_VERSION }}
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK platform and build tools
+      - name: Configure preinstalled Android SDK & install API 37
         shell: bash
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager --install "platform-tools" "${ANDROID_BUILD_TOOLS}" "${ANDROID_PLATFORM}"
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "${SDK_DIR}" ]; then
+            echo "::error::Android SDK directory not found at ${SDK_DIR}"
+            exit 1
+          fi
+
+          SDKMANAGER="${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "${SDKMANAGER}" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+          fi
+          if [ -z "${SDKMANAGER}" ] || [ ! -x "${SDKMANAGER}" ]; then
+            echo "::error::sdkmanager not found in ${SDK_DIR}/cmdline-tools/latest/bin or PATH"
+            exit 1
+          fi
+
+          echo "ANDROID_HOME=${SDK_DIR}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "${GITHUB_ENV}"
+          echo "${SDK_DIR}/cmdline-tools/latest/bin" >> "${GITHUB_PATH}"
+          echo "${SDK_DIR}/platform-tools" >> "${GITHUB_PATH}"
+
+          echo "Using preinstalled sdkmanager: ${SDKMANAGER}"
+          "${SDKMANAGER}" --version
+
+          # Accept licenses safely without failing on SIGPIPE from `yes`
+          set +o pipefail
+          yes | "${SDKMANAGER}" --licenses >/dev/null || true
+          set -o pipefail
+
+          echo "Installing platform-tools, ${ANDROID_BUILD_TOOLS}, and ${ANDROID_PLATFORM}..."
+          if ! "${SDKMANAGER}" --install "platform-tools" "${ANDROID_BUILD_TOOLS}" "${ANDROID_PLATFORM}"; then
+            echo "Exact API 37 package name not matched; searching available API 37 packages..."
+            AVAIL_PLATFORM="$("${SDKMANAGER}" --list 2>/dev/null | grep -oE 'platforms;android-37(\.[0-9]+)?' | head -n1 || true)"
+            AVAIL_BT="$("${SDKMANAGER}" --list 2>/dev/null | grep -oE 'build-tools;37\.[0-9]+\.[0-9]+' | sort -V | tail -n1 || true)"
+            if [ -z "${AVAIL_PLATFORM}" ] || [ -z "${AVAIL_BT}" ]; then
+              echo "::error::Could not locate Android 37 platform or build-tools in sdkmanager repository."
+              "${SDKMANAGER}" --list 2>/dev/null | grep -E 'platforms;android-3[6-9]|build-tools;3[6-9]' || true
+              exit 1
+            fi
+            echo "Installing detected packages: ${AVAIL_BT} and ${AVAIL_PLATFORM}"
+            "${SDKMANAGER}" --install "platform-tools" "${AVAIL_BT}" "${AVAIL_PLATFORM}"
+          fi
+
           echo "Installed SDK platforms:"
-          ls -1 "${ANDROID_HOME}/platforms"
+          ls -1 "${SDK_DIR}/platforms"
           echo "Installed build-tools:"
-          ls -1 "${ANDROID_HOME}/build-tools"
+          ls -1 "${SDK_DIR}/build-tools"
 
       - name: Set up Gradle with caching
         uses: gradle/actions/setup-gradle@v4

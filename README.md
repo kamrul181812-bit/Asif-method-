@@ -53,7 +53,7 @@ Every push to `main` starts `.github/workflows/android-build.yml` on `ubuntu-lat
 
 1. Checks out the repository.
 2. Installs **Temurin JDK 21**.
-3. Installs the Android SDK, **`platform-tools`**, **`build-tools;37.0.0`**, and **`platforms;android-37.0`**.
+3. Uses the runner's preinstalled Android SDK `cmdline-tools` to install **`platform-tools`**, **`build-tools;37.0.0`**, and **`platforms;android-37.0`** (without downgrading `sdkmanager`).
 4. Enables Gradle caching via `gradle/actions/setup-gradle@v4`.
 5. Ensures `./gradlew` is executable.
 6. Provides the standard debug keystore (`debug.keystore`) automatically — decoding `debug.keystore.base64` if present or generating a standard debug key with `keytool` (**no GitHub secrets or Firebase files required**).
