@@ -1,20 +1,29 @@
 package com.example
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.automation.AutomationEngine
 import com.example.automation.AutomationUiBridge
+import com.example.automation.AutomationWorkflow
 import com.example.automation.UiNodeRef
 import com.example.automation.WorkflowResult
 import com.example.automation.workflows.IslandSetupWorkflow
 import com.example.automation.workflows.WorkPlayStoreInstallWorkflow
 import com.example.data.db.AppDatabase
 import com.example.data.db.ConfiguredApplication
+import com.example.data.db.DatabaseMigrations
 import com.example.data.db.InstallQueueItem
+import com.example.data.repository.AppDataRepository
 import com.example.data.repository.InstallQueueRepository
 import com.example.overlay.OverlayLayoutPlanner
+import com.example.security.ValueCipher
 import com.example.util.PlayStoreUrlParser
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -26,6 +35,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+private class TestPassthroughCipher : ValueCipher {
+    override fun encrypt(plaintext: String): String = "enc:$plaintext"
+    override fun decrypt(payload: String): String = payload.removePrefix("enc:")
+}
+
 private class FakeAutomationBridge : AutomationUiBridge {
     var connected: Boolean = true
     var activePkg: String? = OverlayLayoutPlanner.ISLAND_PACKAGE
@@ -33,10 +47,12 @@ private class FakeAutomationBridge : AutomationUiBridge {
     var screenTexts: List<String> = emptyList()
     var installedApps: MutableSet<String> = mutableSetOf()
     var workInstalledApps: MutableSet<String> = mutableSetOf()
+    var separateWorkProfile: Boolean = true
     var nodes: List<UiNodeRef> = emptyList()
     var onClickAction: (UiNodeRef) -> Boolean = { true }
     var onOpenPlayListing: (String) -> Boolean = { true }
     var onOpenWorkApp: (String) -> Boolean = { true }
+    var onSetTextAction: (UiNodeRef, String) -> Boolean = { _, _ -> true }
     var homePressed = false
     var scrollCount = 0
 
@@ -71,7 +87,7 @@ private class FakeAutomationBridge : AutomationUiBridge {
     override fun findEditableInput(): UiNodeRef? = nodes.firstOrNull { it.isEditable }
 
     override fun clickNode(node: UiNodeRef): Boolean = onClickAction(node)
-    override fun setText(node: UiNodeRef, text: String): Boolean = true
+    override fun setText(node: UiNodeRef, text: String): Boolean = onSetTextAction(node, text)
     override fun scrollForward(): Boolean {
         scrollCount++
         return false
@@ -85,7 +101,7 @@ private class FakeAutomationBridge : AutomationUiBridge {
     override suspend fun awaitUiEvent(timeoutMs: Long): Boolean = true
     override fun isAppInstalled(packageName: String): Boolean = packageName in installedApps
     override fun openApp(packageName: String): Boolean = packageName in installedApps
-    override fun hasWorkProfile(): Boolean = true
+    override fun hasWorkProfile(): Boolean = separateWorkProfile
     override fun isAppInstalledInWorkProfile(packageName: String): Boolean =
         packageName in workInstalledApps
 
@@ -100,6 +116,7 @@ class AsifsMethodV2RobolectricTest {
 
     private lateinit var context: Context
     private lateinit var database: AppDatabase
+    private lateinit var appRepo: AppDataRepository
     private lateinit var queueRepo: InstallQueueRepository
 
     @Before
@@ -108,6 +125,7 @@ class AsifsMethodV2RobolectricTest {
         database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
+        appRepo = AppDataRepository(database, TestPassthroughCipher())
         queueRepo = InstallQueueRepository(context, database)
     }
 
@@ -118,14 +136,12 @@ class AsifsMethodV2RobolectricTest {
 
     @Test
     fun overlayPlannerProduces1Plus1_2Plus2_3Plus3_AndPagination() {
-        // 0 user apps -> 1+1 (Island above, Work Play Store below)
         val layout11 = OverlayLayoutPlanner.planPage(emptyList(), 0)
         assertEquals(1, layout11.upperSlots.size)
         assertEquals(1, layout11.lowerSlots.size)
         assertEquals(OverlayLayoutPlanner.ShortcutKind.ISLAND_SETUP, layout11.upperSlots[0].kind)
         assertEquals(OverlayLayoutPlanner.ShortcutKind.WORK_PLAY_STORE, layout11.lowerSlots[0].kind)
 
-        // 2 user apps -> 2+2
         val twoApps = listOf(
             ConfiguredApplication("pkg.a", "A", 0),
             ConfiguredApplication("pkg.b", "B", 1)
@@ -138,7 +154,6 @@ class AsifsMethodV2RobolectricTest {
         assertEquals(OverlayLayoutPlanner.ShortcutKind.WORK_PLAY_STORE, layout22.lowerSlots[0].kind)
         assertEquals("pkg.b", layout22.lowerSlots[1].packageName)
 
-        // 4 user apps -> 3+3
         val fourApps = twoApps + listOf(
             ConfiguredApplication("pkg.c", "C", 2),
             ConfiguredApplication("pkg.d", "D", 3)
@@ -148,7 +163,6 @@ class AsifsMethodV2RobolectricTest {
         assertEquals(3, layout33.lowerSlots.size)
         assertEquals(1, layout33.totalPages)
 
-        // 5 user apps -> 2 pages, Island & Work Play Store preserved on page 2
         val fiveApps = fourApps + ConfiguredApplication("pkg.e", "E", 4)
         val page2 = OverlayLayoutPlanner.planPage(fiveApps, 1)
         assertEquals(2, page2.totalPages)
@@ -179,7 +193,7 @@ class AsifsMethodV2RobolectricTest {
     }
 
     @Test
-    fun installQueueSupportsAddDuplicateRejectAndReorder() = runTest {
+    fun installQueueSupportsAddDuplicateReorderAndRetryFailedOnly() = runTest {
         val added1 = queueRepo.addFromInput("https://play.google.com/store/apps/details?id=com.one.app")
         assertTrue(added1 is InstallQueueRepository.AddResult.Added)
 
@@ -189,12 +203,50 @@ class AsifsMethodV2RobolectricTest {
         val added2 = queueRepo.addFromInput("com.two.app")
         assertTrue(added2 is InstallQueueRepository.AddResult.Added)
 
-        val items = queueRepo.getAllItems()
-        assertEquals(listOf("com.one.app", "com.two.app"), items.map { it.packageName })
+        val added3 = queueRepo.addFromInput("com.three.app")
+        assertTrue(added3 is InstallQueueRepository.AddResult.Added)
 
-        queueRepo.reorderItems(listOf(items[1].id, items[0].id))
+        val items = queueRepo.getAllItems()
+        assertEquals(listOf("com.one.app", "com.two.app", "com.three.app"), items.map { it.packageName })
+
+        queueRepo.reorderItems(listOf(items[1].id, items[0].id, items[2].id))
         val reordered = queueRepo.getAllItems()
-        assertEquals(listOf("com.two.app", "com.one.app"), reordered.map { it.packageName })
+        assertEquals(listOf("com.two.app", "com.one.app", "com.three.app"), reordered.map { it.packageName })
+
+        // Mark statuses and verify retryFailedItems resets ONLY failed/unavailable/approval items
+        queueRepo.updateItemStatus(reordered[0].id, InstallQueueItem.STATUS_INSTALLED, "OK")
+        queueRepo.updateItemStatus(reordered[1].id, InstallQueueItem.STATUS_FAILED, "Timeout")
+        queueRepo.updateItemStatus(reordered[2].id, InstallQueueItem.STATUS_UNAVAILABLE, "Missing")
+
+        val resetCount = queueRepo.retryFailedItems()
+        assertEquals(2, resetCount)
+
+        val afterRetry = queueRepo.getAllItems().associate { it.packageName to it.status }
+        assertEquals(InstallQueueItem.STATUS_INSTALLED, afterRetry["com.two.app"])
+        assertEquals(InstallQueueItem.STATUS_PENDING, afterRetry["com.one.app"])
+        assertEquals(InstallQueueItem.STATUS_PENDING, afterRetry["com.three.app"])
+    }
+
+    @Test
+    fun automationEnginePreventsDuplicateSessionsAndSupportsStop() = runTest {
+        val bridge = FakeAutomationBridge()
+        val engine = AutomationEngine({ bridge })
+        val slowWorkflow = object : AutomationWorkflow {
+            override val name = "Slow Test"
+            override suspend fun execute(
+                engine: AutomationEngine,
+                onProgress: (step: String, detail: String) -> Unit,
+                onWaitingForUser: (reason: String) -> Unit
+            ): WorkflowResult {
+                delay(10_000L)
+                return WorkflowResult.Success("Done")
+            }
+        }
+
+        assertTrue(engine.startWorkflow(slowWorkflow))
+        assertFalse(engine.startWorkflow(slowWorkflow))
+        assertTrue(engine.isRunning())
+        engine.stopAutomation()
     }
 
     @Test
@@ -203,18 +255,15 @@ class AsifsMethodV2RobolectricTest {
         val engine = AutomationEngine({ bridge })
         val workflow = IslandSetupWorkflow()
 
-        // Accessibility disabled
         bridge.connected = false
         val noPerm = workflow.execute(engine, { _, _ -> }, { })
         assertTrue(noPerm is WorkflowResult.Failed)
 
-        // Island not installed
         bridge.connected = true
         bridge.installedApps.clear()
         val notInstalled = workflow.execute(engine, { _, _ -> }, { })
         assertTrue(notInstalled is WorkflowResult.Failed)
 
-        // Already complete
         bridge.installedApps.add(OverlayLayoutPlanner.ISLAND_PACKAGE)
         bridge.screenTexts = listOf("Mainland", "Island", "Scope")
         val complete = workflow.execute(engine, { _, _ -> }, { })
@@ -222,17 +271,16 @@ class AsifsMethodV2RobolectricTest {
     }
 
     @Test
-    fun workPlayWorkflowSkipsEmptyAndRecordsInstalledSkippedUnavailable() = runTest {
+    fun workPlayWorkflowSkipsEmptyHandlesFalsePositivesAndRecordsOutcomes() = runTest {
         val bridge = FakeAutomationBridge()
+        bridge.separateWorkProfile = false // exercise direct listing + verification flow
         bridge.activePkg = OverlayLayoutPlanner.PLAY_STORE_PACKAGE
         val engine = AutomationEngine({ bridge }, queueRepo)
         val workflow = WorkPlayStoreInstallWorkflow(queueRepo)
 
-        // Empty list
         val emptyRes = workflow.execute(engine, { _, _ -> }, { })
         assertTrue(emptyRes is WorkflowResult.Skipped)
 
-        // Multi-app list: already installed, unavailable, and verified install
         queueRepo.addFromInput("com.already.installed")
         queueRepo.addFromInput("com.not.available")
         queueRepo.addFromInput("com.to.install")
@@ -245,7 +293,12 @@ class AsifsMethodV2RobolectricTest {
                 bridge.screenTexts = listOf("Item not found")
                 bridge.nodes = emptyList()
             } else if (pkg == "com.to.install") {
-                bridge.screenTexts = listOf("Install")
+                // Deliberately include "accept" and "installed on 10M+ devices" prose to prove
+                // we do NOT false-trigger approval pause or already-installed skip!
+                bridge.screenTexts = listOf(
+                    "Install",
+                    "Installed on 10M+ devices and accepts secure payments."
+                )
                 bridge.nodes = listOf(
                     UiNodeRef("Install", "Install", "install_btn", "Button", true, false, true, false, "0,0,10,10")
                 )
@@ -256,6 +309,10 @@ class AsifsMethodV2RobolectricTest {
             if (currentPkg == "com.to.install") {
                 bridge.workInstalledApps.add("com.to.install")
                 bridge.screenTexts = listOf("Open", "Uninstall")
+                bridge.nodes = listOf(
+                    UiNodeRef("Open", "Open", "open_btn", "Button", true, false, true, false, "0,0,10,10"),
+                    UiNodeRef("Uninstall", "Uninstall", "uninstall_btn", "Button", true, false, true, false, "10,0,20,10")
+                )
             }
             true
         }
@@ -266,5 +323,101 @@ class AsifsMethodV2RobolectricTest {
         assertEquals(InstallQueueItem.STATUS_SKIPPED, statuses["com.already.installed"])
         assertEquals(InstallQueueItem.STATUS_UNAVAILABLE, statuses["com.not.available"])
         assertEquals(InstallQueueItem.STATUS_INSTALLED, statuses["com.to.install"])
+    }
+
+    @Test
+    fun backupSupportsV1AndV2PayloadsIncludingInstallQueue() = runTest {
+        // Import a V1 backup JSON (no installQueue array)
+        val v1Json = """
+            {
+              "version": 1,
+              "createdAt": 1700000000,
+              "apps": [
+                {
+                  "packageName": "com.example.v1app",
+                  "appLabel": "V1 App",
+                  "sortOrder": 0,
+                  "values": [
+                    { "label": "Host", "value": "10.0.0.1", "isSensitive": false, "sortOrder": 0 }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val importedV1 = appRepo.importBackupJson(v1Json, replaceExisting = true)
+        assertEquals(1, importedV1)
+        assertEquals(1, appRepo.getDecryptedValuesForApp("com.example.v1app").size)
+
+        // Add V2 install queue item, export V2 backup, wipe, and re-import V2 backup
+        queueRepo.addFromInput("com.example.workapp")
+        val exportedV2 = appRepo.exportBackupJson()
+        database.applicationDao().deleteAll()
+        queueRepo.clearQueue()
+
+        appRepo.importBackupJson(exportedV2, replaceExisting = true)
+        assertEquals("10.0.0.1", appRepo.getDecryptedValuesForApp("com.example.v1app").first().plaintext)
+        assertEquals(listOf("com.example.workapp"), queueRepo.getAllItems().map { it.packageName })
+    }
+
+    @Test
+    fun roomMigration1To2PreservesV1DataAndCreatesV2Tables() {
+        val dbName = "migration_test_v1_v2.db"
+        context.deleteDatabase(dbName)
+
+        // Create raw V1 schema directly with SQLite and seed V1 records
+        val v1Helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(1) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `configured_applications` (`packageName` TEXT NOT NULL, `appLabel` TEXT NOT NULL, `sortOrder` INTEGER NOT NULL, `addedAt` INTEGER NOT NULL, PRIMARY KEY(`packageName`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `saved_values` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `packageName` TEXT NOT NULL, `label` TEXT NOT NULL, `encryptedValue` TEXT NOT NULL, `isSensitive` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, FOREIGN KEY(`packageName`) REFERENCES `configured_applications`(`packageName`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_values_packageName_sortOrder` ON `saved_values` (`packageName`, `sortOrder`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `sequence_states` (`packageName` TEXT NOT NULL, `currentIndex` INTEGER NOT NULL, `lastUpdatedAt` INTEGER NOT NULL, PRIMARY KEY(`packageName`), FOREIGN KEY(`packageName`) REFERENCES `configured_applications`(`packageName`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `user_settings` (`id` INTEGER NOT NULL, `isLauncherEnabled` INTEGER NOT NULL, `buttonSizeDp` INTEGER NOT NULL, `buttonOpacity` REAL NOT NULL, `dockSide` TEXT NOT NULL, `iconSizeDp` INTEGER NOT NULL, `animationsEnabled` INTEGER NOT NULL, `darkThemeEnabled` INTEGER NOT NULL, `hapticEnabled` INTEGER NOT NULL, `buttonYFraction` REAL NOT NULL, `isAppLockEnabled` INTEGER NOT NULL, `appLockPinHash` TEXT NOT NULL, `appLockPinSalt` TEXT NOT NULL, `useClipboardFallbackOnly` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+
+                        db.execSQL("INSERT INTO `configured_applications` VALUES ('com.v1.kept', 'Kept App', 0, 1000)")
+                        db.execSQL("INSERT INTO `saved_values` (`packageName`, `label`, `encryptedValue`, `isSensitive`, `sortOrder`, `createdAt`, `updatedAt`) VALUES ('com.v1.kept', 'Server', 'enc:myhost', 0, 0, 1000, 1000)")
+                        db.execSQL("INSERT INTO `sequence_states` VALUES ('com.v1.kept', 2, 1000)")
+                        db.execSQL("INSERT INTO `user_settings` VALUES (1, 1, 50, 0.85, 'LEFT', 40, 1, 1, 1, 0.5, 0, '', '', 0)")
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        v1Helper.writableDatabase.close()
+        v1Helper.close()
+
+        // Open with Room V2 + MIGRATION_1_2 and trigger migration immediately
+        val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(*DatabaseMigrations.ALL)
+            .allowMainThreadQueries()
+            .build()
+        migratedDb.openHelper.writableDatabase
+
+        val raw: SQLiteDatabase = SQLiteDatabase.openDatabase(
+            context.getDatabasePath(dbName).absolutePath,
+            null,
+            SQLiteDatabase.OPEN_READONLY
+        )
+        raw.use { sqlite ->
+            sqlite.rawQuery("SELECT appLabel FROM configured_applications WHERE packageName='com.v1.kept'", null).use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("Kept App", c.getString(0))
+            }
+            sqlite.rawQuery("SELECT currentIndex FROM sequence_states WHERE packageName='com.v1.kept'", null).use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(2, c.getInt(0))
+            }
+            sqlite.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='install_queue_items'", null).use { c ->
+                assertTrue(c.moveToFirst())
+            }
+            sqlite.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='automation_logs'", null).use { c ->
+                assertTrue(c.moveToFirst())
+            }
+        }
+        migratedDb.close()
+        context.deleteDatabase(dbName)
     }
 }

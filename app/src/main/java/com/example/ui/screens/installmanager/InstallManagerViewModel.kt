@@ -24,6 +24,10 @@ data class InstallManagerUiState(
     val feedbackMessage: String? = null,
     val feedbackIsError: Boolean = false,
     val queue: List<InstallQueueItem> = emptyList(),
+    val pendingCount: Int = 0,
+    val installedCount: Int = 0,
+    val skippedCount: Int = 0,
+    val failedCount: Int = 0,
     val recentLogs: List<AutomationLogEntry> = emptyList(),
     val automationState: AutomationState = AutomationState.Idle
 )
@@ -44,12 +48,24 @@ class InstallManagerViewModel(
         automationEngine.state
     ) { input, feedback, queue, logs, autoState ->
         val preview = if (input.isBlank()) null else PlayStoreUrlParser.parse(input)
+        val pending = queue.count { it.status == InstallQueueItem.STATUS_PENDING }
+        val installed = queue.count { it.status == InstallQueueItem.STATUS_INSTALLED }
+        val skipped = queue.count { it.status == InstallQueueItem.STATUS_SKIPPED }
+        val failed = queue.count {
+            it.status == InstallQueueItem.STATUS_FAILED ||
+                it.status == InstallQueueItem.STATUS_UNAVAILABLE ||
+                it.status == InstallQueueItem.STATUS_NEEDS_APPROVAL
+        }
         InstallManagerUiState(
             inputText = input,
             parsedPreview = preview,
             feedbackMessage = feedback?.first,
             feedbackIsError = feedback?.second == true,
             queue = queue,
+            pendingCount = pending,
+            installedCount = installed,
+            skippedCount = skipped,
+            failedCount = failed,
             recentLogs = logs,
             automationState = autoState
         )
@@ -61,6 +77,10 @@ class InstallManagerViewModel(
 
     fun updateInput(value: String) {
         _input.value = value
+        _feedback.value = null
+    }
+
+    fun dismissFeedback() {
         _feedback.value = null
     }
 
@@ -87,6 +107,7 @@ class InstallManagerViewModel(
     fun removeItem(id: Long) {
         viewModelScope.launch {
             queueRepository.removeItem(id)
+            _feedback.value = "App removed from install queue." to false
         }
     }
 
@@ -105,6 +126,25 @@ class InstallManagerViewModel(
         viewModelScope.launch {
             queueRepository.resetAllStatuses()
             _feedback.value = "All app statuses reset to Pending." to false
+        }
+    }
+
+    fun retryFailedItems() {
+        viewModelScope.launch {
+            val resetCount = queueRepository.retryFailedItems()
+            if (resetCount > 0) {
+                _feedback.value = "Queued $resetCount failed item${if (resetCount == 1) "" else "s"} for retry." to false
+                automationEngine.startWorkflow(WorkPlayStoreInstallWorkflow(queueRepository))
+            } else {
+                _feedback.value = "No failed items to retry." to false
+            }
+        }
+    }
+
+    fun clearQueue() {
+        viewModelScope.launch {
+            queueRepository.clearQueue()
+            _feedback.value = "Install queue cleared." to false
         }
     }
 

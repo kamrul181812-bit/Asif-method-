@@ -23,8 +23,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Shop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -108,16 +111,24 @@ fun SettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Overlay Preview",
+                                    text = "V2 Overlay Preview",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onBackground
                                 )
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "Vertical stack • ${settings.dockSide.lowercase().replaceFirstChar { it.uppercase() }} edge",
+                                    text = "1+1 / 2+2 / 3+3 vertical • ${settings.dockSide.lowercase().replaceFirstChar { it.uppercase() }} edge",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Island above • Work Play below • Chevron toggles",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ElectricBlue
+                                )
                             }
+                            val chevronSize = (settings.iconSizeDp * 0.48f).dp
                             Column(
                                 modifier = Modifier.alpha(settings.buttonOpacity),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -127,32 +138,69 @@ fun SettingsScreen(
                                     modifier = Modifier
                                         .size((settings.iconSizeDp * 0.65f).dp)
                                         .clip(CircleShape)
-                                        .background(ElectricBlue.copy(alpha = 0.25f)),
+                                        .background(ElectricBlue.copy(alpha = 0.22f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Apps,
+                                        imageVector = Icons.Rounded.RocketLaunch,
                                         contentDescription = null,
                                         tint = ElectricBlue,
-                                        modifier = Modifier.size((settings.iconSizeDp * 0.36f).dp)
+                                        modifier = Modifier.size((settings.iconSizeDp * 0.34f).dp)
                                     )
                                 }
-                                AsifLogoBadge(
-                                    size = (settings.buttonSizeDp * 0.78f).dp,
-                                    glowActive = settings.isLauncherEnabled
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    if (settings.dockSide == UserSettings.DOCK_RIGHT) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(chevronSize)
+                                                .clip(CircleShape)
+                                                .background(ElectricBlue.copy(alpha = 0.18f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardArrowUp,
+                                                contentDescription = null,
+                                                tint = ElectricBlue,
+                                                modifier = Modifier.size(chevronSize * 0.72f)
+                                            )
+                                        }
+                                    }
+                                    AsifLogoBadge(
+                                        size = (settings.buttonSizeDp * 0.76f).dp,
+                                        glowActive = settings.isLauncherEnabled
+                                    )
+                                    if (settings.dockSide == UserSettings.DOCK_LEFT) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(chevronSize)
+                                                .clip(CircleShape)
+                                                .background(ElectricBlue.copy(alpha = 0.18f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardArrowUp,
+                                                contentDescription = null,
+                                                tint = ElectricBlue,
+                                                modifier = Modifier.size(chevronSize * 0.72f)
+                                            )
+                                        }
+                                    }
+                                }
                                 Box(
                                     modifier = Modifier
                                         .size((settings.iconSizeDp * 0.65f).dp)
                                         .clip(CircleShape)
-                                        .background(RoyalPurple.copy(alpha = 0.25f)),
+                                        .background(RoyalPurple.copy(alpha = 0.22f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Apps,
+                                        imageVector = Icons.Rounded.Shop,
                                         contentDescription = null,
                                         tint = RoyalPurple,
-                                        modifier = Modifier.size((settings.iconSizeDp * 0.36f).dp)
+                                        modifier = Modifier.size((settings.iconSizeDp * 0.34f).dp)
                                     )
                                 }
                             }

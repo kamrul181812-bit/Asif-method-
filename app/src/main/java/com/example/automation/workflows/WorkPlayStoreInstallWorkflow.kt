@@ -59,7 +59,9 @@ class WorkPlayStoreInstallWorkflow(
 
         var installedCount = 0
         var skippedCount = 0
+        var unavailableCount = 0
         var failedCount = 0
+        val hasSeparateWorkProfile = bridge.hasWorkProfile()
 
         for ((index, item) in queue.withIndex()) {
             val stepLabel = "App ${index + 1}/${queue.size}"
@@ -69,7 +71,7 @@ class WorkPlayStoreInstallWorkflow(
                     InstallQueueItem.STATUS_UNAVAILABLE,
                     "Invalid package identifier."
                 )
-                failedCount++
+                unavailableCount++
                 continue
             }
 
@@ -86,19 +88,27 @@ class WorkPlayStoreInstallWorkflow(
             }
 
             onProgress(stepLabel, "Opening ${item.displayName}")
-            val openedListing = bridge.openPlayListingInWorkProfile(item.packageName)
-            if (!openedListing) {
-                // Fall back to searching inside the active Play Store window.
-                val searched = searchPlayStoreForPackage(engine, item.packageName)
-                if (!searched) {
-                    queueRepository.updateItemStatus(
-                        item.id,
-                        InstallQueueItem.STATUS_FAILED,
-                        "Could not open or search Play Store for ${item.packageName}."
-                    )
-                    failedCount++
-                    continue
+            val reachedListing = if (hasSeparateWorkProfile) {
+                // Keep lookup strictly inside the already-opened Work Profile Play Store first!
+                val searchedInWork = searchPlayStoreForPackage(engine, item.packageName)
+                if (searchedInWork) {
+                    true
+                } else {
+                    bridge.openPlayListingInWorkProfile(item.packageName)
                 }
+            } else {
+                val openedListing = bridge.openPlayListingInWorkProfile(item.packageName)
+                if (openedListing) true else searchPlayStoreForPackage(engine, item.packageName)
+            }
+
+            if (!reachedListing) {
+                queueRepository.updateItemStatus(
+                    item.id,
+                    InstallQueueItem.STATUS_FAILED,
+                    "Could not open or verify ${item.packageName} in Work Play Store."
+                )
+                failedCount++
+                continue
             }
 
             engine.waitForScreen(
@@ -122,10 +132,10 @@ class WorkPlayStoreInstallWorkflow(
                         InstallQueueItem.STATUS_UNAVAILABLE,
                         "Listing unavailable or incompatible on this device."
                     )
-                    failedCount++
+                    unavailableCount++
                 }
 
-                isAlreadyInstalledOnListing(screenTextJoined) -> {
+                isAlreadyInstalledOnListing(bridge) -> {
                     queueRepository.updateItemStatus(
                         item.id,
                         InstallQueueItem.STATUS_SKIPPED,
@@ -178,8 +188,7 @@ class WorkPlayStoreInstallWorkflow(
                     val verifiedInstalled = engine.verifyState(timeoutMs = INSTALL_VERIFY_TIMEOUT_MS) {
                         val workCheck = bridge.isAppInstalledInWorkProfile(item.packageName)
                         if (workCheck == true) return@verifyState true
-                        val txt = bridge.screenAllTexts().joinToString(" ").lowercase()
-                        isAlreadyInstalledOnListing(txt)
+                        isAlreadyInstalledOnListing(bridge)
                     }
 
                     if (verifiedInstalled) {
@@ -205,12 +214,17 @@ class WorkPlayStoreInstallWorkflow(
                         InstallQueueItem.STATUS_UNAVAILABLE,
                         "Could not verify listing or Install button safely."
                     )
-                    failedCount++
+                    unavailableCount++
                 }
             }
         }
 
-        val summary = "Installed: $installedCount, Skipped: $skippedCount, Failed/Unavailable: $failedCount"
+        val summary = buildString {
+            append("Installed: $installedCount")
+            append(" • Skipped: $skippedCount")
+            if (unavailableCount > 0) append(" • Unavailable: $unavailableCount")
+            if (failedCount > 0) append(" • Failed: $failedCount")
+        }
         return WorkflowResult.Success(summary)
     }
 
@@ -240,10 +254,17 @@ class WorkPlayStoreInstallWorkflow(
         }
     }
 
-    private fun isAlreadyInstalledOnListing(screenTextLower: String): Boolean {
-        val hasOpen = screenTextLower.contains("open") &&
-            (screenTextLower.contains("uninstall") || screenTextLower.contains("update"))
-        return hasOpen || screenTextLower.contains("installed")
+    private fun isAlreadyInstalledOnListing(bridge: com.example.automation.AutomationUiBridge): Boolean {
+        val hasOpenAction = bridge.findNodesByText(listOf("Open"), exact = true, clickableOnly = false).isNotEmpty()
+        val hasUninstallOrUpdate = bridge.findNodesByText(
+            listOf("Uninstall", "Update", "Installed"),
+            exact = true,
+            clickableOnly = false
+        ).isNotEmpty()
+        if (hasOpenAction && hasUninstallOrUpdate) return true
+        // Secondary check for clean button-level screens exposed in tests/OEM views where short tokens stand alone.
+        val shortTokens = bridge.screenAllTexts().map { it.trim().lowercase() }
+        return ("open" in shortTokens) && ("uninstall" in shortTokens || "update" in shortTokens)
     }
 
     companion object {
@@ -255,18 +276,18 @@ class WorkPlayStoreInstallWorkflow(
         private val UNAVAILABLE_LABELS = listOf(
             "isn't compatible",
             "not compatible",
-            "not available",
+            "not available in your country",
             "item not found",
             "we're sorry",
-            "try again"
+            "requested url was not found"
         )
         private val APPROVAL_LABELS = listOf(
-            "sign in",
+            "sign in to download",
             "complete account setup",
             "verify it's you",
             "ask parent",
-            "accept",
-            "buy"
+            "confirm purchase",
+            "authentication required"
         )
     }
 }

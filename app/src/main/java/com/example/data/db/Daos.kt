@@ -156,8 +156,14 @@ interface InstallQueueDao {
     @Query("UPDATE install_queue_items SET status = 'PENDING', statusNote = '', updatedAt = :now")
     suspend fun resetAllStatuses(now: Long = System.currentTimeMillis())
 
+    @Query("UPDATE install_queue_items SET status = 'PENDING', statusNote = '', updatedAt = :now WHERE status IN ('FAILED', 'UNAVAILABLE', 'NEEDS_APPROVAL')")
+    suspend fun resetFailedStatuses(now: Long = System.currentTimeMillis()): Int
+
     @Query("DELETE FROM install_queue_items WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM install_queue_items")
+    suspend fun clearAll()
 }
 
 @Dao

@@ -6,6 +6,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.automation.AutomationEngine
 import com.example.automation.AutomationState
+import com.example.automation.workflows.IslandSetupWorkflow
+import com.example.automation.workflows.WorkPlayStoreInstallWorkflow
+import com.example.data.db.InstallQueueItem
 import com.example.data.db.UserSettings
 import com.example.data.repository.AppDataRepository
 import com.example.data.repository.InstallQueueRepository
@@ -24,10 +27,14 @@ data class DashboardUiState(
     val appCount: Int = 0,
     val totalValuesCount: Int = 0,
     val installQueueCount: Int = 0,
+    val pendingQueueCount: Int = 0,
+    val failedQueueCount: Int = 0,
     val overlayGranted: Boolean = false,
     val accessibilityGranted: Boolean = false,
     val notificationsGranted: Boolean = false,
     val needsOverlayPermissionPrompt: Boolean = false,
+    val needsAccessibilityPromptFor: String? = null,
+    val resetFeedbackMessage: String? = null,
     val automationState: AutomationState = AutomationState.Idle
 )
 
@@ -47,32 +54,50 @@ class DashboardViewModel(
         )
     )
     private val _needsOverlayPrompt = MutableStateFlow(false)
+    private val _needsAccessibilityFor = MutableStateFlow<String?>(null)
+    private val _resetFeedback = MutableStateFlow<String?>(null)
 
     val uiState: StateFlow<DashboardUiState> = combine(
         combine(repository.settings, repository.appSummaries, installQueueRepository.queueItems) { s, apps, q ->
             Triple(s, apps, q)
         },
-        combine(_permSnapshot, _needsOverlayPrompt, FloatingLauncherService.isRunningState, automationEngine.state) { p, n, r, a ->
-            Quadruple(p, n, r, a)
+        combine(_permSnapshot, _needsOverlayPrompt, _needsAccessibilityFor, _resetFeedback) { p, o, a, r ->
+            Quadruple(p, o, a, r)
+        },
+        combine(FloatingLauncherService.isRunningState, automationEngine.state) { running, auto ->
+            running to auto
         }
-    ) { first, second ->
+    ) { first, second, third ->
         val settings: UserSettings = first.first
         val summaries = first.second
         val queue = first.third
         val perms = second.first
-        val needsPrompt = second.second
-        val serviceRunning = second.third
-        val autoState = second.fourth
+        val needsOverlay = second.second
+        val needsAccessibilityFor = second.third
+        val resetFeedback = second.fourth
+        val serviceRunning = third.first
+        val autoState = third.second
+
+        val pendingCount = queue.count { it.status == InstallQueueItem.STATUS_PENDING }
+        val failedCount = queue.count {
+            it.status == InstallQueueItem.STATUS_FAILED ||
+                it.status == InstallQueueItem.STATUS_UNAVAILABLE ||
+                it.status == InstallQueueItem.STATUS_NEEDS_APPROVAL
+        }
 
         DashboardUiState(
             isLauncherEnabled = settings.isLauncherEnabled && perms.overlayGranted && serviceRunning,
             appCount = summaries.size,
             totalValuesCount = summaries.sumOf { it.valueCount },
             installQueueCount = queue.size,
+            pendingQueueCount = pendingCount,
+            failedQueueCount = failedCount,
             overlayGranted = perms.overlayGranted,
             accessibilityGranted = perms.accessibilityGranted,
             notificationsGranted = perms.notificationsGranted,
-            needsOverlayPermissionPrompt = needsPrompt,
+            needsOverlayPermissionPrompt = needsOverlay,
+            needsAccessibilityPromptFor = needsAccessibilityFor,
+            resetFeedbackMessage = resetFeedback,
             automationState = autoState
         )
     }.stateIn(
@@ -112,13 +137,48 @@ class DashboardViewModel(
         }
     }
 
+    fun startIslandSetup(context: Context) {
+        refreshPermissions(context)
+        if (!_permSnapshot.value.accessibilityGranted) {
+            _needsAccessibilityFor.value = "Island Setup Automation"
+            return
+        }
+        automationEngine.startWorkflow(IslandSetupWorkflow())
+    }
+
+    fun startWorkPlayStoreInstall(context: Context, onOpenInstallManagerWhenEmpty: () -> Unit) {
+        refreshPermissions(context)
+        if (uiState.value.installQueueCount == 0) {
+            onOpenInstallManagerWhenEmpty()
+            return
+        }
+        if (!_permSnapshot.value.accessibilityGranted) {
+            _needsAccessibilityFor.value = "Work Play Store Installation"
+            return
+        }
+        automationEngine.startWorkflow(WorkPlayStoreInstallWorkflow(installQueueRepository))
+    }
+
     fun dismissOverlayPrompt() {
         _needsOverlayPrompt.value = false
+    }
+
+    fun dismissAccessibilityPrompt() {
+        _needsAccessibilityFor.value = null
+    }
+
+    fun dismissResetFeedback() {
+        _resetFeedback.value = null
+    }
+
+    fun dismissAutomationState() {
+        automationEngine.clearFinishedState()
     }
 
     fun resetAllSequences() {
         viewModelScope.launch {
             sequenceEngine.resetAll()
+            _resetFeedback.value = "All app sequences reset to value #1."
         }
     }
 

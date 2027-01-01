@@ -28,6 +28,8 @@ import com.example.ui.components.AsifBackdrop
 import com.example.ui.components.AsifLogoBadge
 import com.example.ui.components.AsifTopBar
 import com.example.ui.components.GlassCard
+import com.example.ui.components.HeroGlassCard
+import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.RoyalPurple
@@ -55,9 +57,9 @@ fun AboutScreen(onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    GlassCard(
+                    HeroGlassCard(
                         modifier = Modifier.fillMaxWidth(),
-                        highlighted = true,
+                        active = true,
                         contentPadding = 18.dp
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -83,13 +85,8 @@ fun AboutScreen(onBack: () -> Unit) {
                         }
                     }
 
+                    SectionHeader(title = "Gesture & Workflow Guide")
                     GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = 14.dp) {
-                        Text(
-                            text = "How It Works",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = ElectricBlue
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "• Single tap the central hub logo to reset every app's sequence to its first value (does not expand or collapse).\n" +
                                 "• Tap the small chevron button beside the hub to expand or collapse shortcuts.\n" +
@@ -102,13 +99,8 @@ fun AboutScreen(onBack: () -> Unit) {
                         )
                     }
 
+                    SectionHeader(title = "Privacy & Android Limitations")
                     GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = 14.dp) {
-                        Text(
-                            text = "Privacy & Android Limitations",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = RoyalPurple
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "• All saved values stay encrypted locally with Android Keystore AES-256-GCM.\n" +
                                 "• Zero cloud sync, analytics, or clipboard uploads.\n" +

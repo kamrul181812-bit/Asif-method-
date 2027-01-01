@@ -46,9 +46,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ui.components.AsifBackdrop
 import com.example.ui.components.AsifTopBar
+import com.example.ui.components.FeedbackBanner
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.RoyalPurple
+import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusSuccess
 
 @Composable
@@ -117,7 +119,7 @@ fun BackupScreen(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Backups are AES-256-GCM encrypted on your device and never uploaded. Remember this passphrase to restore later.",
+                            text = "Backups include your configured apps, encrypted values, and Work Play Store queue. Everything is AES-256-GCM encrypted locally and restores V1 or V2 backup files.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -220,23 +222,19 @@ fun BackupScreen(
                         }
 
                         is BackupUiStatus.Success -> {
-                            GlassCard(modifier = Modifier.fillMaxWidth(), highlighted = true, contentPadding = 12.dp) {
-                                Text(
-                                    text = current.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = StatusSuccess
-                                )
-                            }
+                            FeedbackBanner(
+                                message = current.message,
+                                tone = StatusSuccess,
+                                onDismiss = viewModel::clearStatus
+                            )
                         }
 
                         is BackupUiStatus.Error -> {
-                            GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = 12.dp) {
-                                Text(
-                                    text = current.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
+                            FeedbackBanner(
+                                message = current.message,
+                                tone = StatusDanger,
+                                onDismiss = viewModel::clearStatus
+                            )
                         }
 
                         BackupUiStatus.Idle -> Unit

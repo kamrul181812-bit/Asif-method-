@@ -282,27 +282,27 @@ class FloatingOverlayManager(
     }
 
     private fun createExpandToggleButton(): ImageView {
-        val sizePx = dp(24)
+        val sizePx = dp(30)
         return ImageView(appContext).apply {
             layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
                 setMargins(dp(4), 0, dp(4), 0)
             }
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            setPadding(dp(5), dp(5), dp(5), dp(5))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#CC0F1629"))
-                setStroke(dp(1), Color.parseColor("#8838BDF8"))
+                setColor(Color.parseColor("#E60F1629"))
+                setStroke(dp(1), Color.parseColor("#AA38BDF8"))
             }
             elevation = dp(6).toFloat()
-            setColorFilter(Color.parseColor("#E2E8F0"))
             contentDescription = appContext.getString(R.string.cd_toggle_expand)
             updateExpandToggleIcon(this)
             setOnClickListener { view ->
                 performSubtleHaptic(view, strong = false)
                 if (settings.animationsEnabled) {
-                    view.animate().scaleX(0.86f).scaleY(0.86f).setDuration(70)
+                    view.animate().scaleX(0.84f).scaleY(0.84f).setDuration(70)
                         .withEndAction {
-                            view.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
+                            view.animate().scaleX(1f).scaleY(1f).setDuration(120)
+                                .setInterpolator(OvershootInterpolator(1.3f)).start()
                         }.start()
                 }
                 toggleExpanded()
@@ -312,8 +312,8 @@ class FloatingOverlayManager(
 
     private fun updateExpandToggleIcon(target: ImageView? = expandToggleView) {
         target?.setImageResource(
-            if (isExpanded) android.R.drawable.arrow_down_float
-            else android.R.drawable.arrow_up_float
+            if (isExpanded) R.drawable.ic_overlay_collapse
+            else R.drawable.ic_overlay_expand
         )
     }
 
@@ -391,17 +391,21 @@ class FloatingOverlayManager(
                 }
 
                 MotionEvent.ACTION_UP -> {
-                    if (settings.animationsEnabled) {
-                        view.animate().scaleX(1f).scaleY(1f).setDuration(140)
-                            .setInterpolator(OvershootInterpolator(1.6f)).start()
-                    }
+                    val isShortTap = (event.eventTime - event.downTime) < ViewConfiguration.getLongPressTimeout()
                     if (isDragging) {
+                        if (settings.animationsEnabled) {
+                            view.animate().scaleX(1f).scaleY(1f).setDuration(140)
+                                .setInterpolator(OvershootInterpolator(1.4f)).start()
+                        }
                         snapToNearestEdgeAndSave()
-                    } else {
+                    } else if (isShortTap) {
                         // V2 rule: Single tap on central hub ONLY resets all sequence counters.
                         // It MUST NOT expand or collapse the launcher.
                         performSubtleHaptic(view, strong = false)
+                        playHubResetPulse(view)
                         onHubResetTapped()
+                    } else if (settings.animationsEnabled) {
+                        view.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
                     }
                     true
                 }
@@ -418,6 +422,16 @@ class FloatingOverlayManager(
         }
 
         return container
+    }
+
+    private fun playHubResetPulse(hub: View) {
+        if (!settings.animationsEnabled) return
+        hub.animate().scaleX(1.10f).scaleY(1.10f).setDuration(110)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                hub.animate().scaleX(1f).scaleY(1f).setDuration(160)
+                    .setInterpolator(OvershootInterpolator(1.5f)).start()
+            }.start()
     }
 
     private fun toggleExpanded() {
@@ -506,13 +520,13 @@ class FloatingOverlayManager(
             } else {
                 when (slot.kind) {
                     ShortcutKind.ISLAND_SETUP -> {
-                        setImageResource(android.R.drawable.ic_menu_compass)
-                        setColorFilter(Color.parseColor("#22D3EE"))
+                        setImageResource(R.drawable.ic_island_shortcut)
+                        clearColorFilter()
                     }
 
                     ShortcutKind.WORK_PLAY_STORE -> {
-                        setImageResource(android.R.drawable.ic_input_add)
-                        setColorFilter(Color.parseColor("#C084FC"))
+                        setImageResource(R.drawable.ic_work_play_shortcut)
+                        clearColorFilter()
                     }
 
                     ShortcutKind.USER_APP -> {
@@ -582,10 +596,9 @@ class FloatingOverlayManager(
                 setStroke(dp(1), Color.parseColor("#668B5CF6"))
             }
             setImageResource(
-                if (isNext) android.R.drawable.arrow_down_float
-                else android.R.drawable.arrow_up_float
+                if (isNext) R.drawable.ic_overlay_collapse
+                else R.drawable.ic_overlay_expand
             )
-            setColorFilter(Color.parseColor("#E2E8F0"))
             contentDescription = appContext.getString(
                 if (isNext) R.string.cd_page_next else R.string.cd_page_prev
             )
@@ -699,6 +712,7 @@ class FloatingOverlayManager(
             return
         }
 
+        settings = settings.copy(dockSide = dockSide, buttonYFraction = yFraction)
         snapAnimator?.cancel()
         snapAnimator = ValueAnimator.ofInt(lp.x, targetX).apply {
             duration = 170L
@@ -709,10 +723,13 @@ class FloatingOverlayManager(
                     safeUpdateLayout(params)
                 }
             }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    arrangeCenterRowForDockSide()
+                }
+            })
             start()
         }
-        settings = settings.copy(dockSide = dockSide, buttonYFraction = yFraction)
-        arrangeCenterRowForDockSide()
         onPositionCommitted(dockSide, yFraction)
     }
 

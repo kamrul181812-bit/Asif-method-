@@ -194,8 +194,11 @@ class IslandSetupWorkflow : AutomationWorkflow {
         }
 
         // Wait 10 seconds after verified completion, then return to Android Home Screen.
-        onProgress("Completed", "Returning to Home screen in 10 seconds")
-        delay(HOME_RETURN_DELAY_MS)
+        val totalSeconds = (HOME_RETURN_DELAY_MS / 1000L).toInt().coerceAtLeast(1)
+        for (remaining in totalSeconds downTo 1) {
+            onProgress("Completed", "Returning to Home screen in ${remaining}s")
+            delay(1_000L)
+        }
         engine.returnHome()
         return WorkflowResult.Success("Island setup completed and returned to Home screen.")
     }
@@ -229,9 +232,11 @@ class IslandSetupWorkflow : AutomationWorkflow {
     private fun requiresSystemApproval(texts: List<String>): Boolean {
         val joined = texts.joinToString(" ").lowercase()
         return joined.contains("activate this device admin") ||
-            joined.contains("allow ") ||
+            joined.contains("confirm your screen lock") ||
             joined.contains("confirm screen lock") ||
             joined.contains("enter your pin") ||
+            joined.contains("verify your pattern") ||
+            joined.contains("turn on work profile") ||
             joined.contains("security prompt")
     }
 

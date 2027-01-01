@@ -60,6 +60,7 @@ import com.example.R
 import com.example.data.model.DecryptedSavedValue
 import com.example.ui.components.AsifBackdrop
 import com.example.ui.components.AsifTopBar
+import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.InstalledAppIcon
 import com.example.ui.theme.ElectricBlue
@@ -122,36 +123,18 @@ fun ValuesScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(32.dp),
+                                .padding(horizontal = 20.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Lock,
-                                    contentDescription = null,
-                                    tint = ElectricBlue,
-                                    modifier = Modifier.size(40.dp)
-                                )
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Text(
-                                    text = "No values added yet",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Tap + to add values in the exact order you want them pasted.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(14.dp))
-                                Button(
-                                    onClick = { showAddDialog = true },
-                                    modifier = Modifier.testTag("empty_add_value_button")
-                                ) {
-                                    Text("Add Value")
-                                }
-                            }
+                            EmptyStateCard(
+                                icon = Icons.Rounded.Lock,
+                                title = "No values added yet",
+                                message = "Add values in the exact order you want them pasted when long-pressing this app's floating shortcut. Everything stays AES-256-GCM encrypted locally.",
+                                accent = ElectricBlue,
+                                actionLabel = "Add Value",
+                                actionTestTag = "empty_add_value_button",
+                                onAction = { showAddDialog = true }
+                            )
                         }
                     } else {
                         LazyColumn(

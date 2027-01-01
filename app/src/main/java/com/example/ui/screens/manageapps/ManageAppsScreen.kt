@@ -47,9 +47,12 @@ import com.example.R
 import com.example.data.model.ConfiguredAppSummary
 import com.example.ui.components.AsifBackdrop
 import com.example.ui.components.AsifTopBar
+import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.InstalledAppIcon
+import com.example.ui.components.StatusPill
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.RoyalPurple
 import com.example.util.AppIconBitmapCache
 
 @Composable
@@ -93,36 +96,18 @@ fun ManageAppsScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(32.dp),
+                            .padding(horizontal = 20.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Rounded.Apps,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(44.dp)
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "No apps configured yet",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Add an installed app to build its sequential paste list.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Button(
-                                onClick = onAddApp,
-                                modifier = Modifier.testTag("empty_manage_add_app_button")
-                            ) {
-                                Text("Add App")
-                            }
-                        }
+                        EmptyStateCard(
+                            icon = Icons.Rounded.Apps,
+                            title = "No apps configured yet",
+                            message = "Add an installed app to build its encrypted sequential paste list for the floating launcher.",
+                            accent = ElectricBlue,
+                            actionLabel = "Add App",
+                            actionTestTag = "empty_manage_add_app_button",
+                            onAction = onAddApp
+                        )
                     }
                 } else {
                     LazyColumn(
@@ -159,6 +144,13 @@ fun ManageAppsScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        if (app.valueCount > 0) {
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            StatusPill(
+                                                label = "Next: #${app.currentIndex + 1}",
+                                                color = RoyalPurple
+                                            )
+                                        }
                                     }
 
                                     IconButton(

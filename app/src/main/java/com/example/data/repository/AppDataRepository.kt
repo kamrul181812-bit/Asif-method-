@@ -269,7 +269,9 @@ class AppDataRepository(
     suspend fun exportBackupJson(): String = withContext(Dispatchers.IO) {
         val apps = appDao.getAll()
         val valuesByPkg = valueDao.getAll().groupBy { it.packageName }
+        val queueItems = database.installQueueDao().getAll()
         val payload = BackupPayload(
+            version = 2,
             apps = apps.map { app ->
                 val entries = valuesByPkg[app.packageName].orEmpty()
                     .sortedBy { it.sortOrder }
@@ -289,12 +291,25 @@ class AppDataRepository(
                 )
             }
         )
-        serializeBackup(payload)
+        val root = JSONObject(serializeBackup(payload))
+        val queueArray = JSONArray()
+        for (item in queueItems) {
+            val qObj = JSONObject()
+            qObj.put("packageName", item.packageName)
+            qObj.put("displayName", item.displayName)
+            qObj.put("sourceUrl", item.sourceUrl)
+            qObj.put("sortOrder", item.sortOrder)
+            queueArray.put(qObj)
+        }
+        root.put("installQueue", queueArray)
+        root.toString()
     }
 
     suspend fun importBackupJson(json: String, replaceExisting: Boolean): Int =
         withContext(Dispatchers.IO) {
+            val root = JSONObject(json)
             val payload = parseBackup(json)
+            val queueDao = database.installQueueDao()
             database.withTransaction {
                 if (replaceExisting) {
                     appDao.deleteAll()
@@ -334,6 +349,35 @@ class AppDataRepository(
                     sequenceDao.upsert(
                         SequenceState(packageName = pkg, currentIndex = 0, lastUpdatedAt = now)
                     )
+                }
+
+                // Restore optional V2 Work Play Store install queue without breaking V1 backups.
+                val queueArray = root.optJSONArray("installQueue")
+                if (queueArray != null) {
+                    if (replaceExisting) {
+                        queueDao.clearAll()
+                    }
+                    var nextQueueOrder = if (replaceExisting) 0 else queueDao.getNextSortOrder()
+                    for (i in 0 until queueArray.length()) {
+                        val qObj = queueArray.optJSONObject(i) ?: continue
+                        val pkg = qObj.optString("packageName").trim()
+                        if (pkg.isEmpty()) continue
+                        if (queueDao.getByPackageName(pkg) == null) {
+                            queueDao.insert(
+                                com.example.data.db.InstallQueueItem(
+                                    packageName = pkg,
+                                    displayName = qObj.optString("displayName", pkg).ifBlank { pkg },
+                                    sourceUrl = qObj.optString("sourceUrl", ""),
+                                    sortOrder = nextQueueOrder++,
+                                    status = com.example.data.db.InstallQueueItem.STATUS_PENDING,
+                                    statusNote = "",
+                                    isValidPackage = true,
+                                    addedAt = now,
+                                    updatedAt = now
+                                )
+                            )
+                        }
+                    }
                 }
                 payload.apps.size
             }
@@ -376,7 +420,7 @@ class AppDataRepository(
     private fun parseBackup(json: String): BackupPayload {
         val root = JSONObject(json)
         val version = root.optInt("version", 1)
-        require(version == 1) { "Unsupported backup version." }
+        require(version == 1 || version == 2) { "Unsupported backup version." }
         val appsArray = root.getJSONArray("apps")
         val apps = mutableListOf<BackupAppEntry>()
         for (i in 0 until appsArray.length()) {

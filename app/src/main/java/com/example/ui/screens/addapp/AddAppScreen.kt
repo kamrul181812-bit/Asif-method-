@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ui.components.AsifBackdrop
 import com.example.ui.components.AsifTopBar
+import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.InstalledAppIcon
 import com.example.ui.theme.ElectricBlue
@@ -121,13 +122,18 @@ fun AddAppScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(32.dp),
+                                .padding(horizontal = 20.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "No matching launchable apps found.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            EmptyStateCard(
+                                icon = Icons.Rounded.Search,
+                                title = "No matching apps",
+                                message = if (state.searchQuery.isNotBlank()) {
+                                    "No installed launchable app matches \"${state.searchQuery}\"."
+                                } else {
+                                    "No launchable apps were detected on this device."
+                                },
+                                accent = ElectricBlue
                             )
                         }
                     }

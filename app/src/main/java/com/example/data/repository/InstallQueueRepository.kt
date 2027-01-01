@@ -84,6 +84,16 @@ class InstallQueueRepository(
         }
     }
 
+    suspend fun retryFailedItems(): Int = withContext(Dispatchers.IO) {
+        queueDao.resetFailedStatuses()
+    }
+
+    suspend fun clearQueue() {
+        withContext(Dispatchers.IO) {
+            queueDao.clearAll()
+        }
+    }
+
     suspend fun removeItem(id: Long) {
         withContext(Dispatchers.IO) {
             database.withTransaction {

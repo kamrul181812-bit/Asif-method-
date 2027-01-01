@@ -2,11 +2,7 @@ name: Android Debug APK Build
 
 on:
   push:
-    branches:
-      - main
   pull_request:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
@@ -133,7 +129,7 @@ jobs:
           set -euo pipefail
           ./gradlew --no-daemon clean assembleDebug --stacktrace 2>&1 | tee "${BUILD_LOG}"
 
-      - name: Verify APK output and publish build summary
+      - name: Verify APK integrity, alignment, signature, and publish summary
         shell: bash
         run: |
           set -euo pipefail
@@ -142,8 +138,30 @@ jobs:
             exit 1
           fi
 
+          echo "Testing ZIP archive integrity..."
+          unzip -t "${APK_PATH}" >/dev/null
+
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BT_DIR="$(ls -1d "${SDK_DIR}/build-tools/"* 2>/dev/null | sort -V | tail -n1 || true)"
+          SIGNER_SHA256="unavailable"
+          ZIPALIGN_STATUS="skipped"
+          APKSIGNER_STATUS="skipped"
+
+          if [ -n "${BT_DIR}" ] && [ -x "${BT_DIR}/zipalign" ]; then
+            "${BT_DIR}/zipalign" -c 4 "${APK_PATH}"
+            ZIPALIGN_STATUS="verified (4-byte aligned)"
+          fi
+
+          if [ -n "${BT_DIR}" ] && [ -x "${BT_DIR}/apksigner" ]; then
+            VERIFY_OUT="$("${BT_DIR}/apksigner" verify --verbose --print-certs "${APK_PATH}")"
+            echo "${VERIFY_OUT}"
+            SIGNER_SHA256="$(echo "${VERIFY_OUT}" | grep -m1 'SHA-256 digest:' | awk '{print $NF}' || echo 'unknown')"
+            APKSIGNER_STATUS="verified"
+          fi
+
           APP_NAME="$(grep -oP '(?<=<string name="app_name">).*(?=</string>)' app/src/main/res/values/strings.xml | sed "s/\\\\'/'/g" | head -n1 || echo "Asif's Method")"
-          VERSION_NAME="$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1 || echo "1.0")"
+          VERSION_NAME="$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1 || echo "2.0")"
+          VERSION_CODE="$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts | head -n1 || echo "2")"
           APK_FILENAME="$(basename "${APK_PATH}")"
           APK_SIZE_HUMAN="$(du -h "${APK_PATH}" | cut -f1)"
           APK_SIZE_BYTES="$(wc -c < "${APK_PATH}")"
@@ -155,13 +173,17 @@ jobs:
             echo "| --- | --- |"
             echo "| Build status | **SUCCESS** |"
             echo "| Application name | ${APP_NAME} |"
-            echo "| Version | ${VERSION_NAME} |"
+            echo "| Version | ${VERSION_NAME} (code ${VERSION_CODE}) |"
             echo "| APK filename | \`${APK_FILENAME}\` |"
             echo "| APK size | ${APK_SIZE_HUMAN} (${APK_SIZE_BYTES} bytes) |"
             echo "| Build variant | \`debug\` |"
+            echo "| Zipalign | ${ZIPALIGN_STATUS} |"
+            echo "| Signature check | ${APKSIGNER_STATUS} |"
+            echo "| Signer SHA-256 | \`${SIGNER_SHA256}\` |"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-          echo "Verified ${APK_PATH} (${APK_SIZE_HUMAN}, ${APK_SIZE_BYTES} bytes)"
+          echo "Verified ${APK_PATH} (${APK_SIZE_HUMAN}, ${APK_SIZE_BYTES} bytes, zipalign=${ZIPALIGN_STATUS}, apksigner=${APKSIGNER_STATUS})"
+
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
