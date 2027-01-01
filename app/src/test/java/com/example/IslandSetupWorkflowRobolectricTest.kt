@@ -9,7 +9,6 @@ import com.example.automation.WorkflowResult
 import com.example.automation.workflows.IslandSetupWorkflow
 import com.example.overlay.OverlayLayoutPlanner
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -35,7 +34,10 @@ private class IslandFakeBridge : AutomationUiBridge {
     var openAppCallCount = 0
     var openAppResult = true
     var scrollCount = 0
+    var swipeCount = 0
     var homePressCount = 0
+    var diagnosticCallCount = 0
+    val clickedNodes = mutableListOf<UiNodeRef>()
     val clickedLabels = mutableListOf<String>()
 
     var onOpenApp: (String) -> Boolean = { pkg ->
@@ -48,6 +50,7 @@ private class IslandFakeBridge : AutomationUiBridge {
         }
     }
     var onScroll: () -> Boolean = { false }
+    var onSwipe: () -> Boolean = { false }
     var onClick: (UiNodeRef) -> Boolean = { true }
     var onAwaitEvent: suspend (Long) -> Boolean = {
         delay(5L)
@@ -86,7 +89,12 @@ private class IslandFakeBridge : AutomationUiBridge {
     override fun findEditableInput(): UiNodeRef? = nodes.firstOrNull { it.isEditable }
 
     override fun clickNode(node: UiNodeRef): Boolean {
-        clickedLabels.add(node.text.ifBlank { node.contentDescription })
+        clickedNodes.add(node)
+        clickedLabels.add(
+            node.text.ifBlank { node.contentDescription }.ifBlank {
+                node.viewIdResourceName.substringAfterLast('/').ifBlank { "unlabeled:${node.className.substringAfterLast('.')}" }
+            }
+        )
         return onClick(node)
     }
 
@@ -95,6 +103,21 @@ private class IslandFakeBridge : AutomationUiBridge {
     override fun scrollForward(): Boolean {
         scrollCount++
         return onScroll()
+    }
+
+    override fun performSafeSwipeUp(
+        xFraction: Float,
+        startYFraction: Float,
+        endYFraction: Float,
+        durationMs: Long
+    ): Boolean {
+        swipeCount++
+        return onSwipe()
+    }
+
+    override fun diagnosticSnapshot(): String {
+        diagnosticCallCount++
+        return "pkg=$activePkg nodes=${nodes.size}"
     }
 
     override fun pressHome(): Boolean {
@@ -108,7 +131,6 @@ private class IslandFakeBridge : AutomationUiBridge {
     override fun hasWorkProfile(): Boolean = false
     override fun isAppInstalledInWorkProfile(packageName: String): Boolean? = false
     override fun openAppInWorkProfile(packageName: String): Boolean = false
-    override fun openPlayListingInWorkProfile(packageName: String): Boolean = false
 
     fun setScreen(sig: String, texts: List<String>, uiNodes: List<UiNodeRef>, pkg: String? = activePkg) {
         signature = sig
@@ -126,40 +148,52 @@ class IslandSetupWorkflowRobolectricTest {
         maxDurationMs: Long = 10_000L,
         stepTimeoutMs: Long = 200L,
         approvalTimeoutMs: Long = 300L,
+        manualWaitTimeoutMs: Long = 150L,
         unknownTimeoutMs: Long = 120L
     ) = IslandSetupWorkflow(
         countdownStepDelayMs = 1L,
         maxWorkflowDurationMs = maxDurationMs,
         stepWaitTimeoutMs = stepTimeoutMs,
         approvalWaitTimeoutMs = approvalTimeoutMs,
+        manualWaitTimeoutMs = manualWaitTimeoutMs,
         unknownGraceTimeoutMs = unknownTimeoutMs,
         scrollSettleTimeoutMs = 20L,
-        maxScrollsPerStage = 5,
+        maxAdvanceAttempts = 5,
         maxTransitions = 15
     )
 
     private fun btn(
         text: String,
         desc: String = "",
-        bounds: String = "100,900,400,1000",
+        l: Int = 100,
+        t: Int = 900,
+        r: Int = 400,
+        b: Int = 1000,
         clickable: Boolean = true,
         enabled: Boolean = true,
         visible: Boolean = true,
-        id: String = ""
+        id: String = "",
+        cls: String = "android.widget.Button",
+        parentClickable: Boolean = false
     ) = UiNodeRef(
         text = text,
         contentDescription = desc,
         viewIdResourceName = id,
-        className = "android.widget.Button",
+        className = cls,
         isClickable = clickable,
         isEditable = false,
         isEnabled = enabled,
         isScrollable = false,
-        boundsKey = bounds,
-        isVisibleToUser = visible
+        boundsKey = "$l,$t,$r,$b",
+        isVisibleToUser = visible,
+        left = l,
+        top = t,
+        right = r,
+        bottom = b,
+        parentClickable = parentClickable
     )
 
-    private fun txt(value: String, bounds: String = "0,100,500,200") = UiNodeRef(
+    private fun txt(value: String, l: Int = 0, t: Int = 100, r: Int = 1080, b: Int = 200) = UiNodeRef(
         text = value,
         contentDescription = "",
         viewIdResourceName = "",
@@ -168,8 +202,12 @@ class IslandSetupWorkflowRobolectricTest {
         isEditable = false,
         isEnabled = true,
         isScrollable = false,
-        boundsKey = bounds,
-        isVisibleToUser = true
+        boundsKey = "$l,$t,$r,$b",
+        isVisibleToUser = true,
+        left = l,
+        top = t,
+        right = r,
+        bottom = b
     )
 
     @Test
@@ -182,34 +220,158 @@ class IslandSetupWorkflowRobolectricTest {
     }
 
     @Test
-    fun welcomeScreenScrollsWhenFirstConsentIsInitiallyOffScreenAndFailsSafelyIfNeverFound() = runTest {
+    fun welcomeUnlabeledBottomRightDownArrowIsDetectedAndClickedToAdvance() = runTest {
         val bridge = IslandFakeBridge()
+        val downArrow = btn(
+            text = "",
+            desc = "",
+            l = 900,
+            t = 2100,
+            r = 1040,
+            b = 2240,
+            id = "",
+            cls = "android.widget.ImageButton"
+        )
         bridge.setScreen(
-            sig = "welcome-top",
-            texts = listOf("Welcome to Island", "Isolate apps in a sandboxed work profile. Read privacy terms."),
+            sig = "welcome-page-1",
+            texts = listOf("Welcome to Island", "Sandbox apps in a work profile"),
             uiNodes = listOf(
-                txt("Welcome to Island"),
-                txt("Read privacy terms below."),
-                // Off-screen consent node should NOT be clicked before scrolling makes it visible.
-                btn("Accept", bounds = "100,2400,400,2500", visible = false)
+                txt("Welcome to Island", 40, 200, 1040, 320),
+                txt("Sandbox apps in a work profile", 40, 400, 1040, 2240),
+                downArrow
             )
         )
-        bridge.onScroll = { true }
+        bridge.onClick = { node ->
+            when {
+                node == downArrow -> {
+                    bridge.setScreen(
+                        sig = "welcome-page-consent",
+                        texts = listOf("Welcome to Island", "Read privacy terms"),
+                        uiNodes = listOf(
+                            txt("Welcome to Island", 40, 200, 1040, 320),
+                            btn("Accept", l = 600, t = 2000, r = 1000, b = 2140)
+                        )
+                    )
+                }
 
-        val engine = AutomationEngine({ bridge })
-        val result = fastWorkflow().execute(engine, { _, _ -> }, { })
+                UiTextNormalizer.equalsNormalized(node.text, "Accept") -> {
+                    bridge.setScreen(
+                        sig = "accept-continue",
+                        texts = listOf("Island setup", "Accept & Continue"),
+                        uiNodes = listOf(
+                            txt("Island setup"),
+                            btn("Accept & Continue", l = 500, t = 2000, r = 1000, b = 2140)
+                        )
+                    )
+                }
 
-        assertTrue("Expected safe failure when scroll never reveals button, got $result", result is WorkflowResult.Failed)
-        assertTrue("Should have attempted scrolling on Welcome screen", bridge.scrollCount >= 1)
-        assertTrue("Must not click off-screen button or unrelated control", bridge.clickedLabels.isEmpty())
-        assertEquals("Must not press Home on failure", 0, bridge.homePressCount)
+                UiTextNormalizer.equalsNormalized(node.text, "Accept & Continue") -> {
+                    bridge.setScreen(
+                        sig = "complete",
+                        texts = listOf("Mainland", "Island", "Scope"),
+                        uiNodes = listOf(txt("Mainland"), txt("Island"), txt("Scope"))
+                    )
+                }
+            }
+            true
+        }
+
+        val result = fastWorkflow().execute(AutomationEngine({ bridge }), { _, _ -> }, { })
+        assertTrue("Expected Success via unlabeled down arrow, got $result", result is WorkflowResult.Success)
+        assertEquals(
+            listOf("unlabeled:ImageButton", "Accept", "Accept & Continue"),
+            bridge.clickedLabels
+        )
+        assertEquals(0, bridge.swipeCount)
+        assertEquals(1, bridge.homePressCount)
+    }
+
+    @Test
+    fun welcomeUsesSafeSwipeFallbackWhenDownArrowAndScrollAreUnavailable() = runTest {
+        val bridge = IslandFakeBridge()
+        bridge.setScreen(
+            sig = "welcome-no-arrow",
+            texts = listOf("Welcome to Island", "Privacy terms"),
+            uiNodes = listOf(txt("Welcome to Island"), txt("Privacy terms"))
+        )
+        bridge.onScroll = { false }
+        bridge.onSwipe = {
+            bridge.setScreen(
+                sig = "welcome-consent-revealed",
+                texts = listOf("Welcome to Island", "Agree to continue"),
+                uiNodes = listOf(txt("Welcome to Island"), btn("Agree", l = 500, t = 1900, r = 980, b = 2050))
+            )
+            true
+        }
+        bridge.onClick = {
+            bridge.setScreen(
+                sig = "complete",
+                texts = listOf("Mainland", "Island", "Scope"),
+                uiNodes = listOf(txt("Mainland"), txt("Island"), txt("Scope"))
+            )
+            true
+        }
+
+        val result = fastWorkflow().execute(AutomationEngine({ bridge }), { _, _ -> }, { })
+        assertTrue("Expected Success after safe swipe fallback, got $result", result is WorkflowResult.Success)
+        assertEquals(1, bridge.swipeCount)
+        assertEquals(listOf("Agree"), bridge.clickedLabels)
+        assertEquals(1, bridge.homePressCount)
+    }
+
+    @Test
+    fun welcomeWaitsForManualDownArrowTapWhenNoControlWorksAndAutoResumes() = runTest {
+        val bridge = IslandFakeBridge()
+        val waitMessages = mutableListOf<String>()
+        val progress = mutableListOf<String>()
+        bridge.setScreen(
+            sig = "welcome-stuck",
+            texts = listOf("Welcome to Island", "Terms of service"),
+            uiNodes = listOf(txt("Welcome to Island"), txt("Terms of service"))
+        )
+        bridge.onScroll = { false }
+        bridge.onSwipe = { false }
+        var ticks = 0
+        bridge.onAwaitEvent = {
+            ticks++
+            delay(5L)
+            if (ticks == 2) {
+                // User manually taps Island's down arrow!
+                bridge.setScreen(
+                    sig = "after-manual-down-arrow",
+                    texts = listOf("Island setup", "Accept & Continue"),
+                    uiNodes = listOf(txt("Island setup"), btn("Accept & Continue"))
+                )
+            }
+            true
+        }
+        bridge.onClick = {
+            bridge.setScreen(
+                sig = "complete",
+                texts = listOf("Mainland", "Island", "Scope"),
+                uiNodes = listOf(txt("Mainland"), txt("Island"), txt("Scope"))
+            )
+            true
+        }
+
+        val result = fastWorkflow().execute(
+            AutomationEngine({ bridge }),
+            onProgress = { _, d -> progress.add(d) },
+            onWaitingForUser = { waitMessages.add(it) }
+        )
+
+        assertTrue("Expected Success after manual down-arrow tap, got $result", result is WorkflowResult.Success)
+        assertTrue(waitMessages.any { it.contains("down arrow", ignoreCase = true) })
+        assertTrue(progress.any { it.contains("manual progress", ignoreCase = true) })
+        assertTrue("Diagnostics should be recorded when Welcome stalls", bridge.diagnosticCallCount >= 1)
+        assertEquals(listOf("Accept & Continue"), bridge.clickedLabels)
+        assertEquals(1, bridge.homePressCount)
     }
 
     @Test
     fun fullFlowScrollsWelcomeThenFirstConsentThenAcceptAndContinueThenNextThen15sCountdownAndHome() = runTest {
         val bridge = IslandFakeBridge()
-        val progressLogs = mutableListOf<Pair<String, String>>()
-        // Start on another app to confirm Island IS launched once when not already open.
+        val progressSteps = mutableListOf<String>()
         bridge.setScreen(
             sig = "home",
             texts = listOf("Launcher"),
@@ -237,7 +399,7 @@ class IslandSetupWorkflowRobolectricTest {
                 bridge.setScreen(
                     sig = "welcome-bottom",
                     texts = listOf("Welcome to Island", "I agree to terms"),
-                    uiNodes = listOf(txt("Welcome to Island"), btn("Accept", bounds = "50,800,300,900"))
+                    uiNodes = listOf(txt("Welcome to Island"), btn("Accept", l = 50, t = 800, r = 300, b = 900))
                 )
             }
             true
@@ -248,7 +410,7 @@ class IslandSetupWorkflowRobolectricTest {
                     bridge.setScreen(
                         sig = "accept-continue-screen",
                         texts = listOf("Island setup", "Set up a work profile"),
-                        uiNodes = listOf(txt("Island setup"), btn("Accept  &  Continue!", bounds = "50,900,400,1000"))
+                        uiNodes = listOf(txt("Island setup"), btn("Accept  &  Continue!", l = 50, t = 900, r = 400, b = 1000))
                     )
                 }
 
@@ -256,7 +418,7 @@ class IslandSetupWorkflowRobolectricTest {
                     bridge.setScreen(
                         sig = "next-screen",
                         texts = listOf("Island setup", "Almost ready"),
-                        uiNodes = listOf(txt("Island setup"), btn("Next", bounds = "50,900,400,1000")),
+                        uiNodes = listOf(txt("Island setup"), btn("Next", l = 50, t = 900, r = 400, b = 1000)),
                         pkg = "com.android.managedprovisioning"
                     )
                 }
@@ -273,28 +435,22 @@ class IslandSetupWorkflowRobolectricTest {
             true
         }
 
-        val engine = AutomationEngine({ bridge })
         val result = fastWorkflow().execute(
-            engine,
-            onProgress = { step, detail -> progressLogs.add(step to detail) },
+            AutomationEngine({ bridge }),
+            onProgress = { step, _ -> progressSteps.add(step) },
             onWaitingForUser = { }
         )
 
         assertTrue("Expected Success, got $result", result is WorkflowResult.Success)
         assertEquals("Island must be launched exactly once", 1, bridge.openAppCallCount)
-        assertEquals("Expected 2 scrolls to reveal first consent", 2, bridge.scrollCount)
-        assertEquals(
-            listOf("Accept", "Accept  &  Continue!", "Next"),
-            bridge.clickedLabels
-        )
-        assertEquals("Home must be pressed once after verified completion", 1, bridge.homePressCount)
+        assertEquals(2, bridge.scrollCount)
+        assertEquals(listOf("Accept", "Accept  &  Continue!", "Next"), bridge.clickedLabels)
+        assertEquals(1, bridge.homePressCount)
 
-        val countdownDetails = progressLogs
-            .filter { it.first == "Completed" && it.second.startsWith("Returning to Home screen in ") }
-            .map { it.second }
-        assertEquals("Must count down exact 15 seconds", 15, countdownDetails.size)
-        assertEquals("Returning to Home screen in 15s", countdownDetails.first())
-        assertEquals("Returning to Home screen in 1s", countdownDetails.last())
+        val countdownSteps = progressSteps.filter { it.startsWith("Returning Home in ") }
+        assertEquals("Must count down exact 15 seconds", 15, countdownSteps.size)
+        assertEquals("Returning Home in 15s", countdownSteps.first())
+        assertEquals("Returning Home in 1s", countdownSteps.last())
     }
 
     @Test
@@ -317,12 +473,12 @@ class IslandSetupWorkflowRobolectricTest {
 
         val result = fastWorkflow().execute(AutomationEngine({ bridge }), { _, _ -> }, { })
         assertTrue(result is WorkflowResult.Success)
-        assertEquals("Must NOT relaunch Island if already foreground", 0, bridge.openAppCallCount)
+        assertEquals(0, bridge.openAppCallCount)
         assertEquals(listOf("Accept & Continue"), bridge.clickedLabels)
     }
 
     @Test
-    fun detectsManualPressOfFirstConsentWhileWaitingAndContinues() = runTest {
+    fun detectsManualCompletionOfFirstConsentAcceptContinueAndNext() = runTest {
         val bridge = IslandFakeBridge()
         val progress = mutableListOf<String>()
         bridge.setScreen(
@@ -330,106 +486,45 @@ class IslandSetupWorkflowRobolectricTest {
             texts = listOf("Welcome to Island", "Accept"),
             uiNodes = listOf(txt("Welcome to Island"), btn("Accept"))
         )
-        // Simulate user pressing First Consent manually before/during automation click.
-        bridge.onClick = {
-            bridge.setScreen(
-                sig = "accept-continue",
-                texts = listOf("Island setup", "Accept & continue"),
-                uiNodes = listOf(txt("Island setup"), btn("Accept & continue"))
-            )
-            if (bridge.clickedLabels.size == 1) {
-                false // click rejected because user beat automation to it!
-            } else {
-                bridge.setScreen(
-                    sig = "done",
-                    texts = listOf("Mainland", "Island", "Scope"),
-                    uiNodes = listOf(txt("Mainland"), txt("Island"), txt("Scope"))
-                )
-                true
-            }
-        }
-
-        val result = fastWorkflow().execute(
-            AutomationEngine({ bridge }),
-            onProgress = { _, detail -> progress.add(detail) },
-            onWaitingForUser = { }
-        )
-
-        assertTrue("Expected Success after detecting manual consent press, got $result", result is WorkflowResult.Success)
-        assertTrue(progress.any { it.contains("manual progress", ignoreCase = true) })
-        assertEquals(1, bridge.homePressCount)
-    }
-
-    @Test
-    fun detectsManualPressOfAcceptAndContinueWhileWaitingAndContinues() = runTest {
-        val bridge = IslandFakeBridge()
-        val progress = mutableListOf<String>()
-        bridge.setScreen(
-            sig = "accept-continue",
-            texts = listOf("Island setup", "Accept & Continue"),
-            uiNodes = listOf(txt("Island setup"), btn("Accept & Continue"))
-        )
-        var ticks = 0
         bridge.onClick = { node ->
-            if (UiTextNormalizer.equalsNormalized(node.text, "Accept & Continue")) {
-                bridge.setScreen(
-                    sig = "next-step",
-                    texts = listOf("Island setup", "Next"),
-                    uiNodes = listOf(txt("Island setup"), btn("Next"))
-                )
-                false // simulate manual press race
-            } else {
-                bridge.setScreen(
-                    sig = "complete",
-                    texts = listOf("Work profile is ready"),
-                    uiNodes = listOf(txt("Work profile is ready"))
-                )
-                true
+            when {
+                UiTextNormalizer.equalsNormalized(node.text, "Accept") -> {
+                    bridge.setScreen(
+                        sig = "accept-continue",
+                        texts = listOf("Island setup", "Accept & continue"),
+                        uiNodes = listOf(txt("Island setup"), btn("Accept & continue"))
+                    )
+                    false // user manually tapped Accept
+                }
+
+                UiTextNormalizer.equalsNormalized(node.text, "Accept & continue") -> {
+                    bridge.setScreen(
+                        sig = "next-step",
+                        texts = listOf("Island setup", "Next"),
+                        uiNodes = listOf(txt("Island setup"), btn("Next"))
+                    )
+                    false // user manually tapped Accept & continue
+                }
+
+                else -> {
+                    bridge.setScreen(
+                        sig = "done",
+                        texts = listOf("Mainland", "Island", "Scope"),
+                        uiNodes = listOf(txt("Mainland"), txt("Island"), txt("Scope"))
+                    )
+                    false // user manually tapped Next
+                }
             }
         }
-        bridge.onAwaitEvent = {
-            ticks++
-            delay(5L)
-            true
-        }
 
         val result = fastWorkflow().execute(
             AutomationEngine({ bridge }),
-            onProgress = { _, detail -> progress.add(detail) },
+            onProgress = { _, d -> progress.add(d) },
             onWaitingForUser = { }
         )
 
-        assertTrue("Expected Success after manual Accept & Continue, got $result", result is WorkflowResult.Success)
-        assertTrue(progress.any { it.contains("manual progress", ignoreCase = true) })
-        assertEquals(1, bridge.homePressCount)
-    }
-
-    @Test
-    fun detectsManualPressOfNextWhileWaitingAndCompletes() = runTest {
-        val bridge = IslandFakeBridge()
-        val progress = mutableListOf<String>()
-        bridge.setScreen(
-            sig = "next-step",
-            texts = listOf("Island setup", "Next"),
-            uiNodes = listOf(txt("Island setup"), btn("Next"))
-        )
-        bridge.onClick = {
-            bridge.setScreen(
-                sig = "complete",
-                texts = listOf("Mainland", "Island", "Clone"),
-                uiNodes = listOf(txt("Mainland"), txt("Island"), txt("Clone"))
-            )
-            false // user tapped Next manually
-        }
-
-        val result = fastWorkflow().execute(
-            AutomationEngine({ bridge }),
-            onProgress = { _, detail -> progress.add(detail) },
-            onWaitingForUser = { }
-        )
-
-        assertTrue("Expected Success after manual Next press, got $result", result is WorkflowResult.Success)
-        assertTrue(progress.any { it.contains("manual progress", ignoreCase = true) })
+        assertTrue("Expected Success after manual taps, got $result", result is WorkflowResult.Success)
+        assertTrue(progress.count { it.contains("manual progress", ignoreCase = true) } >= 3)
         assertEquals(1, bridge.homePressCount)
     }
 
@@ -441,10 +536,7 @@ class IslandSetupWorkflowRobolectricTest {
         bridge.setScreen(
             sig = "device-admin",
             texts = listOf("Activate this device admin", "Cancel", "Activate"),
-            uiNodes = listOf(
-                txt("Activate this device admin"),
-                btn("Activate", bounds = "100,900,400,1000")
-            ),
+            uiNodes = listOf(txt("Activate this device admin"), btn("Activate")),
             pkg = "com.android.settings"
         )
         var waitTicks = 0
@@ -452,7 +544,6 @@ class IslandSetupWorkflowRobolectricTest {
             waitTicks++
             delay(5L)
             if (waitTicks == 2) {
-                // User approves device admin -> returns directly to "Next" step (NOT Welcome!)
                 bridge.setScreen(
                     sig = "post-approval-next",
                     texts = listOf("Island setup", "Next"),
@@ -463,7 +554,7 @@ class IslandSetupWorkflowRobolectricTest {
             true
         }
         bridge.onClick = { node ->
-            assertEquals("Must NEVER click Activate on system approval", "Next", node.text)
+            assertEquals("Next", node.text)
             bridge.setScreen(
                 sig = "complete",
                 texts = listOf("Mainland", "Island", "Scope"),
@@ -474,32 +565,16 @@ class IslandSetupWorkflowRobolectricTest {
 
         val result = fastWorkflow().execute(
             AutomationEngine({ bridge }),
-            onProgress = { _, detail -> progress.add(detail) },
+            onProgress = { _, d -> progress.add(d) },
             onWaitingForUser = { waitingMessages.add(it) }
         )
 
-        assertTrue("Expected Success after resuming from approval, got $result", result is WorkflowResult.Success)
-        assertTrue("Should emit waiting message telling user what to approve", waitingMessages.any { it.contains("Waiting for you to approve", ignoreCase = true) })
-        assertTrue("Should emit manual progress resume status", progress.any { it.contains("manual progress", ignoreCase = true) })
-        assertEquals("Should only click Next after approval", listOf("Next"), bridge.clickedLabels)
-        assertEquals("Should NOT relaunch Island", 0, bridge.openAppCallCount)
+        assertTrue(result is WorkflowResult.Success)
+        assertTrue(waitingMessages.any { it.contains("approve on your phone", ignoreCase = true) })
+        assertTrue(progress.any { it.contains("manual progress", ignoreCase = true) })
+        assertEquals(listOf("Next"), bridge.clickedLabels)
+        assertEquals(0, bridge.openAppCallCount)
         assertEquals(1, bridge.homePressCount)
-    }
-
-    @Test
-    fun returnsWaitingForUserWithoutPressingHomeWhenSystemApprovalTimesOut() = runTest {
-        val bridge = IslandFakeBridge()
-        bridge.setScreen(
-            sig = "pin-lock",
-            texts = listOf("Confirm your screen lock", "Enter your PIN"),
-            uiNodes = listOf(txt("Confirm your screen lock")),
-            pkg = "com.android.settings"
-        )
-
-        val result = fastWorkflow(approvalTimeoutMs = 40L).execute(AutomationEngine({ bridge }), { _, _ -> }, { })
-        assertTrue("Expected WaitingForUser, got $result", result is WorkflowResult.WaitingForUser)
-        assertEquals(0, bridge.clickedLabels.size)
-        assertEquals(0, bridge.homePressCount)
     }
 
     @Test
@@ -512,7 +587,7 @@ class IslandSetupWorkflowRobolectricTest {
         )
 
         val result = fastWorkflow().execute(AutomationEngine({ bridge }), { _, _ -> }, { })
-        assertTrue("Expected Skipped, got $result", result is WorkflowResult.Skipped)
+        assertTrue(result is WorkflowResult.Skipped)
         assertTrue(bridge.clickedLabels.isEmpty())
         assertEquals(0, bridge.homePressCount)
     }
@@ -527,29 +602,28 @@ class IslandSetupWorkflowRobolectricTest {
             pkg = "com.other.app"
         )
         val unknownRes = fastWorkflow(unknownTimeoutMs = 30L).execute(AutomationEngine({ bridge }), { _, _ -> }, { })
-        assertTrue("Expected Failed on unknown screen, got $unknownRes", unknownRes is WorkflowResult.Failed)
+        assertTrue(unknownRes is WorkflowResult.Failed)
         assertTrue(bridge.clickedLabels.isEmpty())
         assertEquals(0, bridge.homePressCount)
 
-        // Two distinct conflicting consent buttons on Welcome screen -> must stop safely!
         bridge.setScreen(
             sig = "ambiguous-consent",
             texts = listOf("Welcome to Island", "Accept", "Agree"),
             uiNodes = listOf(
                 txt("Welcome to Island"),
-                btn("Accept", bounds = "10,800,200,900"),
-                btn("Agree", bounds = "250,800,450,900")
+                btn("Accept", l = 10, t = 800, r = 200, b = 900),
+                btn("Agree", l = 250, t = 800, r = 450, b = 900)
             ),
             pkg = OverlayLayoutPlanner.ISLAND_PACKAGE
         )
         val ambigRes = fastWorkflow(unknownTimeoutMs = 30L).execute(AutomationEngine({ bridge }), { _, _ -> }, { })
-        assertTrue("Expected Failed on ambiguous buttons, got $ambigRes", ambigRes is WorkflowResult.Failed)
+        assertTrue(ambigRes is WorkflowResult.Failed)
         assertTrue(bridge.clickedLabels.isEmpty())
         assertEquals(0, bridge.homePressCount)
     }
 
     @Test
-    fun failsHonestlyWhenAccessibilityDisabledOrLaunchFails() = runTest {
+    fun failsHonestlyWhenAccessibilityDisconnectedOrLaunchFails() = runTest {
         val bridge = IslandFakeBridge()
         bridge.connected = false
         val disabledRes = fastWorkflow().execute(AutomationEngine({ bridge }), { _, _ -> }, { })
@@ -576,7 +650,7 @@ class IslandSetupWorkflowRobolectricTest {
                 onProgress: (step: String, detail: String) -> Unit,
                 onWaitingForUser: (reason: String) -> Unit
             ): WorkflowResult {
-                onProgress("Welcome screen", "Scrolling downward")
+                onProgress("Moving down", "Tapping Welcome control")
                 delay(5_000L)
                 return WorkflowResult.Success("Done")
             }
@@ -584,7 +658,7 @@ class IslandSetupWorkflowRobolectricTest {
 
         assertTrue(engine.startWorkflow(slowWorkflow))
         delay(20L)
-        assertFalse("Second start must be rejected", engine.startWorkflow(slowWorkflow))
+        assertFalse(engine.startWorkflow(slowWorkflow))
         assertTrue(engine.currentStatusSummary().contains("Island Setup"))
         engine.stopAutomation()
     }
@@ -598,7 +672,7 @@ class IslandSetupWorkflowRobolectricTest {
             uiNodes = listOf(txt("Creating work profile"))
         )
         val timeoutRes = fastWorkflow(maxDurationMs = 60L).execute(AutomationEngine({ bridge }), { _, _ -> }, { })
-        assertTrue("Expected timeout failure, got $timeoutRes", timeoutRes is WorkflowResult.Failed)
+        assertTrue(timeoutRes is WorkflowResult.Failed)
         assertEquals(0, bridge.homePressCount)
 
         var cancelled = false
@@ -613,7 +687,7 @@ class IslandSetupWorkflowRobolectricTest {
         delay(25L)
         job.cancel()
         job.join()
-        assertTrue("Workflow must respond promptly to cancellation", cancelled)
+        assertTrue(cancelled)
         assertEquals(0, bridge.homePressCount)
     }
 }

@@ -14,8 +14,20 @@ data class UiNodeRef(
     val isEnabled: Boolean,
     val isScrollable: Boolean,
     val boundsKey: String,
-    val isVisibleToUser: Boolean = true
-)
+    val isVisibleToUser: Boolean = true,
+    val left: Int = 0,
+    val top: Int = 0,
+    val right: Int = 0,
+    val bottom: Int = 0,
+    val parentClickable: Boolean = false
+) {
+    val width: Int get() = (right - left).coerceAtLeast(0)
+    val height: Int get() = (bottom - top).coerceAtLeast(0)
+    val centerX: Int get() = (left + right) / 2
+    val centerY: Int get() = (top + bottom) / 2
+    val hasValidBounds: Boolean get() = right > left && bottom > top
+    val isActionable: Boolean get() = isEnabled && isVisibleToUser && (isClickable || parentClickable)
+}
 
 /**
  * Observable live status of the single shared AutomationEngine.
@@ -95,6 +107,35 @@ interface AutomationUiBridge {
     fun scrollForward(): Boolean
     fun pressHome(): Boolean
 
+    /**
+     * Performs a bounded vertical swipe upward (scrolling page content downward) using
+     * AccessibilityService.dispatchGesture. Returns false if gestures aren't supported.
+     */
+    fun performSafeSwipeUp(
+        xFraction: Float = 0.5f,
+        startYFraction: Float = 0.72f,
+        endYFraction: Float = 0.30f,
+        durationMs: Long = 320L
+    ): Boolean = false
+
+    /**
+     * Privacy-safe diagnostic snapshot describing UI structure (package, class, view ID,
+     * contentDescription, bounds, clickable/enabled flags) without passwords or user input.
+     */
+    fun diagnosticSnapshot(): String = ""
+
+    /**
+     * Launches an app strictly inside the Android Work Profile and returns a detailed outcome.
+     * Never falls back to the personal/main profile.
+     */
+    fun openWorkAppDetailed(packageName: String): WorkProfileLaunchResult {
+        return if (openAppInWorkProfile(packageName)) {
+            WorkProfileLaunchResult.Launched(packageName, "work")
+        } else {
+            WorkProfileLaunchResult.CrossProfileBlocked("Work Profile launch unavailable")
+        }
+    }
+
     suspend fun awaitUiEvent(timeoutMs: Long): Boolean
 
     fun isAppInstalled(packageName: String): Boolean
@@ -102,7 +143,9 @@ interface AutomationUiBridge {
     fun hasWorkProfile(): Boolean
     fun isAppInstalledInWorkProfile(packageName: String): Boolean?
     fun openAppInWorkProfile(packageName: String): Boolean
-    fun openPlayListingInWorkProfile(packageName: String): Boolean
+
+    @Deprecated("Personal-profile market:// fallback is prohibited for Work Play Store.")
+    fun openPlayListingInWorkProfile(packageName: String): Boolean = false
 }
 
 /**

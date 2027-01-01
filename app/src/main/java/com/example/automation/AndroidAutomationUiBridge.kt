@@ -1,29 +1,26 @@
 package com.example.automation
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Process
-import android.os.UserHandle
-import android.os.UserManager
 import com.example.accessibility.SmartPasteAccessibilityService
-import com.example.overlay.OverlayLayoutPlanner
 
 /**
  * Production Android implementation of AutomationUiBridge backed by the single
- * SmartPasteAccessibilityService plus LauncherApps/UserManager for Work Profile support.
+ * SmartPasteAccessibilityService plus WorkProfileLauncher (UserManager + LauncherApps).
+ *
+ * Strictly enforces:
+ * - Work Play Store launches ONLY via LauncherApps.startMainActivity(component, workUserHandle).
+ * - Personal-profile Context.startActivity(market://...) is NEVER used for Work Profile installs.
  */
-class AndroidAutomationUiBridge(context: Context) : AutomationUiBridge {
+class AndroidAutomationUiBridge(
+    context: Context,
+    workProfileGateway: WorkProfileGateway = AndroidWorkProfileGateway(context)
+) : AutomationUiBridge {
 
     private val appContext = context.applicationContext
     private val packageManager: PackageManager = appContext.packageManager
-    private val userManager: UserManager? =
-        appContext.getSystemService(Context.USER_SERVICE) as? UserManager
-    private val launcherApps: LauncherApps? =
-        appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+    private val workProfileLauncher = WorkProfileLauncher(workProfileGateway)
 
     private val service: SmartPasteAccessibilityService?
         get() = SmartPasteAccessibilityService.instance
@@ -63,6 +60,15 @@ class AndroidAutomationUiBridge(context: Context) : AutomationUiBridge {
 
     override fun pressHome(): Boolean = service?.performGlobalHome() == true
 
+    override fun performSafeSwipeUp(
+        xFraction: Float,
+        startYFraction: Float,
+        endYFraction: Float,
+        durationMs: Long
+    ): Boolean = service?.performSafeSwipeUp(xFraction, startYFraction, endYFraction, durationMs) == true
+
+    override fun diagnosticSnapshot(): String = service?.buildDiagnosticSnapshot().orEmpty()
+
     override suspend fun awaitUiEvent(timeoutMs: Long): Boolean =
         service?.awaitUiEvent(timeoutMs) ?: false
 
@@ -86,68 +92,21 @@ class AndroidAutomationUiBridge(context: Context) : AutomationUiBridge {
         }
     }
 
-    override fun hasWorkProfile(): Boolean = findWorkProfileHandle() != null
+    override fun hasWorkProfile(): Boolean = workProfileLauncher.hasWorkProfile()
 
-    override fun isAppInstalledInWorkProfile(packageName: String): Boolean? {
-        val workProfile = findWorkProfileHandle() ?: return null
-        val apps = launcherApps ?: return null
-        return try {
-            val activities = apps.getActivityList(packageName, workProfile)
-            activities.isNotEmpty()
-        } catch (_: SecurityException) {
-            null
-        } catch (_: Exception) {
-            null
-        }
-    }
+    override fun isAppInstalledInWorkProfile(packageName: String): Boolean? =
+        workProfileLauncher.isAppInstalledInWorkProfile(packageName)
 
-    override fun openAppInWorkProfile(packageName: String): Boolean {
-        val workProfile = findWorkProfileHandle()
-        val apps = launcherApps
-        if (workProfile != null && apps != null) {
-            try {
-                val activities = apps.getActivityList(packageName, workProfile)
-                val target = activities.firstOrNull()
-                if (target != null) {
-                    apps.startMainActivity(
-                        ComponentName(target.componentName.packageName, target.componentName.className),
-                        workProfile,
-                        null,
-                        null
-                    )
-                    return true
-                }
-            } catch (_: Exception) {
-                // Fall through honestly if cross-profile launch is blocked.
-            }
-        }
-        return false
-    }
+    override fun openWorkAppDetailed(packageName: String): WorkProfileLaunchResult =
+        workProfileLauncher.launchInWorkProfile(packageName)
 
-    override fun openPlayListingInWorkProfile(packageName: String): Boolean {
-        // Attempt direct Play Store listing intent targeting Play Store package.
-        return try {
-            val marketIntent = Intent(
-                Intent.ACTION_VIEW,
-                Uri.parse("market://details?id=$packageName")
-            ).apply {
-                setPackage(OverlayLayoutPlanner.PLAY_STORE_PACKAGE)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            appContext.startActivity(marketIntent)
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
+    override fun openAppInWorkProfile(packageName: String): Boolean =
+        workProfileLauncher.launchInWorkProfile(packageName).isSuccess
 
-    private fun findWorkProfileHandle(): UserHandle? {
-        val um = userManager ?: return null
-        val myHandle = Process.myUserHandle()
-        return try {
-            um.userProfiles.firstOrNull { it != myHandle }
-        } catch (_: Exception) {
-            null
-        }
-    }
+    /**
+     * Intentionally disabled: launching market:// intents from the personal process opens the
+     * personal Play Store instead of the Island Work Profile Play Store.
+     */
+    @Deprecated("Personal-profile market:// fallback is prohibited for Work Play Store.")
+    override fun openPlayListingInWorkProfile(packageName: String): Boolean = false
 }

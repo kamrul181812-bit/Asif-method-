@@ -39,8 +39,7 @@
     <string name="cd_move_down">Move down</string>
     <string name="cd_toggle_visibility">Toggle value visibility</string>
     <string name="cd_delete_app">Remove app</string>
-    <string name="cd_floating_hub">Asif\'s Method central reset button</string>
-    <string name="cd_toggle_expand">Expand or collapse shortcuts</string>
+    <string name="cd_floating_hub">Asif\'s Method logo — tap to show or hide shortcuts, long-press to reset sequences</string>
     <string name="cd_island_shortcut">Island Setup Automation shortcut</string>
     <string name="cd_work_play_shortcut">Work Play Store Install Automation shortcut</string>
     <string name="cd_page_prev">Previous shortcuts page</string>

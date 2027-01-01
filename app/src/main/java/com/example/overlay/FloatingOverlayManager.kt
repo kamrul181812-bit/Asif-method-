@@ -40,14 +40,14 @@ import kotlin.math.roundToInt
 /**
  * Manages the WindowManager TYPE_APPLICATION_OVERLAY floating launcher (V2).
  *
- * Key V2 behaviour:
+ * Interaction model:
  * - Balanced vertical layout supporting 1+1, 2+2, and 3+3 shortcuts around the central hub.
  * - First upper shortcut = Island Setup Automation (long-press).
  * - First lower shortcut = Work Play Store Install Automation (long-press).
  * - Remaining user app shortcuts alternate above & below the hub with pagination when >4 user apps.
- * - Single tap on central logo ONLY resets all app value sequences to their first value.
- * - Expand/collapse is a SEPARATE dedicated chevron toggle button beside the central hub.
- * - Draggable with smooth edge snapping; zero sequence numbers or value labels on the overlay.
+ * - Single tap on the central logo expands/collapses all shortcut logos (no extra arrow button).
+ * - Long-press on the central logo (without dragging) resets all app value sequences to #1.
+ * - Central logo stays draggable with smooth edge snapping; zero sequence labels on the overlay.
  */
 class FloatingOverlayManager(
     context: Context,
@@ -66,9 +66,7 @@ class FloatingOverlayManager(
 
     private var rootView: LinearLayout? = null
     private var topContainer: LinearLayout? = null
-    private var centerRow: LinearLayout? = null
     private var hubView: FrameLayout? = null
-    private var expandToggleView: ImageView? = null
     private var bottomContainer: LinearLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var isAttached = false
@@ -80,6 +78,10 @@ class FloatingOverlayManager(
 
     private var lastHubSizePx = 0
     private var snapAnimator: ValueAnimator? = null
+    private var pendingHubLongPress: Runnable? = null
+
+    /** Exposed for unit tests to verify expand/collapse state without touching WindowManager internals. */
+    internal val expandedForTest: Boolean get() = isExpanded
 
     fun show() {
         mainHandler.post {
@@ -108,6 +110,8 @@ class FloatingOverlayManager(
 
     fun hide() {
         mainHandler.post {
+            pendingHubLongPress?.let { mainHandler.removeCallbacks(it) }
+            pendingHubLongPress = null
             snapAnimator?.cancel()
             snapAnimator = null
             val view = rootView ?: return@post
@@ -121,9 +125,7 @@ class FloatingOverlayManager(
             isExpanded = false
             rootView = null
             topContainer = null
-            centerRow = null
             hubView = null
-            expandToggleView = null
             bottomContainer = null
             layoutParams = null
         }
@@ -210,15 +212,7 @@ class FloatingOverlayManager(
             clipToPadding = false
         }
 
-        val center = LinearLayout(appContext).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            clipChildren = false
-            clipToPadding = false
-        }
-
         val hub = createHubButton()
-        val toggle = createExpandToggleButton()
 
         val bottom = LinearLayout(appContext).apply {
             orientation = LinearLayout.VERTICAL
@@ -228,13 +222,11 @@ class FloatingOverlayManager(
         }
 
         topContainer = top
-        centerRow = center
         hubView = hub
-        expandToggleView = toggle
         bottomContainer = bottom
 
         root.addView(top)
-        root.addView(center)
+        root.addView(hub)
         root.addView(bottom)
 
         arrangeCenterRowForDockSide()
@@ -242,23 +234,11 @@ class FloatingOverlayManager(
     }
 
     private fun arrangeCenterRowForDockSide() {
-        val center = centerRow ?: return
-        val hub = hubView ?: return
-        val toggle = expandToggleView ?: return
-        center.removeAllViews()
-        if (settings.dockSide == UserSettings.DOCK_LEFT) {
-            center.addView(hub)
-            center.addView(toggle)
-            rootView?.gravity = Gravity.START
-            topContainer?.gravity = Gravity.START
-            bottomContainer?.gravity = Gravity.START
-        } else {
-            center.addView(toggle)
-            center.addView(hub)
-            rootView?.gravity = Gravity.END
-            topContainer?.gravity = Gravity.END
-            bottomContainer?.gravity = Gravity.END
-        }
+        val isLeft = settings.dockSide == UserSettings.DOCK_LEFT
+        val gravity = if (isLeft) Gravity.START else Gravity.END
+        rootView?.gravity = gravity
+        topContainer?.gravity = gravity
+        bottomContainer?.gravity = gravity
         updateShortcutColumnAlignment()
     }
 
@@ -278,42 +258,6 @@ class FloatingOverlayManager(
             0,
             if (isLeft) 0 else alignMargin,
             0
-        )
-    }
-
-    private fun createExpandToggleButton(): ImageView {
-        val sizePx = dp(30)
-        return ImageView(appContext).apply {
-            layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
-                setMargins(dp(4), 0, dp(4), 0)
-            }
-            setPadding(dp(5), dp(5), dp(5), dp(5))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#E60F1629"))
-                setStroke(dp(1), Color.parseColor("#AA38BDF8"))
-            }
-            elevation = dp(6).toFloat()
-            contentDescription = appContext.getString(R.string.cd_toggle_expand)
-            updateExpandToggleIcon(this)
-            setOnClickListener { view ->
-                performSubtleHaptic(view, strong = false)
-                if (settings.animationsEnabled) {
-                    view.animate().scaleX(0.84f).scaleY(0.84f).setDuration(70)
-                        .withEndAction {
-                            view.animate().scaleX(1f).scaleY(1f).setDuration(120)
-                                .setInterpolator(OvershootInterpolator(1.3f)).start()
-                        }.start()
-                }
-                toggleExpanded()
-            }
-        }
-    }
-
-    private fun updateExpandToggleIcon(target: ImageView? = expandToggleView) {
-        target?.setImageResource(
-            if (isExpanded) R.drawable.ic_overlay_collapse
-            else R.drawable.ic_overlay_expand
         )
     }
 
@@ -356,6 +300,8 @@ class FloatingOverlayManager(
         var startX = 0
         var startY = 0
         var isDragging = false
+        var longPressHandled = false
+        val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong().coerceAtLeast(450L)
 
         container.setOnTouchListener { view, event ->
             val lp = layoutParams ?: return@setOnTouchListener false
@@ -367,6 +313,20 @@ class FloatingOverlayManager(
                     startX = lp.x
                     startY = lp.y
                     isDragging = false
+                    longPressHandled = false
+
+                    pendingHubLongPress?.let { mainHandler.removeCallbacks(it) }
+                    val lpRunnable = Runnable {
+                        if (!isDragging) {
+                            longPressHandled = true
+                            performSubtleHaptic(view, strong = true)
+                            playHubResetPulse(view)
+                            onHubResetTapped()
+                        }
+                    }
+                    pendingHubLongPress = lpRunnable
+                    mainHandler.postDelayed(lpRunnable, longPressTimeoutMs)
+
                     if (settings.animationsEnabled) {
                         view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).start()
                     }
@@ -378,6 +338,8 @@ class FloatingOverlayManager(
                     val dy = event.rawY - downRawY
                     if (!isDragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                         isDragging = true
+                        pendingHubLongPress?.let { mainHandler.removeCallbacks(it) }
+                        pendingHubLongPress = null
                     }
                     if (isDragging) {
                         val (screenW, screenH) = getDisplayDimensions()
@@ -391,19 +353,26 @@ class FloatingOverlayManager(
                 }
 
                 MotionEvent.ACTION_UP -> {
-                    val isShortTap = (event.eventTime - event.downTime) < ViewConfiguration.getLongPressTimeout()
+                    pendingHubLongPress?.let { mainHandler.removeCallbacks(it) }
+                    pendingHubLongPress = null
+                    val isShortTap = (event.eventTime - event.downTime) < longPressTimeoutMs
                     if (isDragging) {
                         if (settings.animationsEnabled) {
                             view.animate().scaleX(1f).scaleY(1f).setDuration(140)
                                 .setInterpolator(OvershootInterpolator(1.4f)).start()
                         }
                         snapToNearestEdgeAndSave()
-                    } else if (isShortTap) {
-                        // V2 rule: Single tap on central hub ONLY resets all sequence counters.
-                        // It MUST NOT expand or collapse the launcher.
+                    } else if (!longPressHandled && isShortTap) {
+                        // Single tap on the central Asif logo reveals/hides all shortcuts.
                         performSubtleHaptic(view, strong = false)
-                        playHubResetPulse(view)
-                        onHubResetTapped()
+                        if (settings.animationsEnabled) {
+                            view.animate().scaleX(1.06f).scaleY(1.06f).setDuration(90)
+                                .withEndAction {
+                                    view.animate().scaleX(1f).scaleY(1f).setDuration(130)
+                                        .setInterpolator(OvershootInterpolator(1.25f)).start()
+                                }.start()
+                        }
+                        toggleExpanded()
                     } else if (settings.animationsEnabled) {
                         view.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
                     }
@@ -411,6 +380,8 @@ class FloatingOverlayManager(
                 }
 
                 MotionEvent.ACTION_CANCEL -> {
+                    pendingHubLongPress?.let { mainHandler.removeCallbacks(it) }
+                    pendingHubLongPress = null
                     if (settings.animationsEnabled) {
                         view.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
                     }
@@ -426,7 +397,7 @@ class FloatingOverlayManager(
 
     private fun playHubResetPulse(hub: View) {
         if (!settings.animationsEnabled) return
-        hub.animate().scaleX(1.10f).scaleY(1.10f).setDuration(110)
+        hub.animate().scaleX(1.12f).scaleY(1.12f).setDuration(110)
             .setInterpolator(DecelerateInterpolator())
             .withEndAction {
                 hub.animate().scaleX(1f).scaleY(1f).setDuration(160)
@@ -434,10 +405,9 @@ class FloatingOverlayManager(
             }.start()
     }
 
-    private fun toggleExpanded() {
+    internal fun toggleExpanded() {
         val oldHubCenterY = getCurrentHubCenterY()
         isExpanded = !isExpanded
-        updateExpandToggleIcon()
         renderShortcutColumn()
         rootView?.post {
             recenterAroundHubY(oldHubCenterY)
@@ -647,8 +617,8 @@ class FloatingOverlayManager(
         val lp = layoutParams ?: return
         val (screenW, screenH) = getDisplayDimensions()
         val hubSize = dp(settings.buttonSizeDp.coerceIn(38, 64))
-        val viewW = rootView?.measuredWidth?.takeIf { it > 0 } ?: (hubSize + dp(40))
-        val viewH = rootView?.height?.takeIf { it > 0 } ?: (hubSize + dp(16))
+        val viewW = rootView?.measuredWidth?.takeIf { it > 0 } ?: (hubSize + dp(12))
+        val viewH = rootView?.height?.takeIf { it > 0 } ?: (hubSize + dp(12))
 
         val edgePadding = dp(6)
         lp.x = if (settings.dockSide == UserSettings.DOCK_LEFT) {
@@ -664,14 +634,14 @@ class FloatingOverlayManager(
 
     private fun getCurrentHubCenterY(): Int {
         val lp = layoutParams ?: return 300
-        val center = centerRow ?: return lp.y
-        return lp.y + center.top + (center.height / 2)
+        val hub = hubView ?: return lp.y
+        return lp.y + hub.top + (hub.height / 2)
     }
 
     private fun recenterAroundHubY(targetHubCenterY: Int) {
         val lp = layoutParams ?: return
-        val center = centerRow ?: return
-        val hubOffset = center.top + (center.height / 2)
+        val hub = hubView ?: return
+        val hubOffset = hub.top + (hub.height / 2)
         lp.y = targetHubCenterY - hubOffset
         safeUpdateLayout(lp)
     }

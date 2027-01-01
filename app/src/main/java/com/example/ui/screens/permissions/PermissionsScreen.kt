@@ -26,21 +26,30 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.accessibility.SmartPasteAccessibilityService
 import com.example.ui.components.AsifBackdrop
 import com.example.ui.components.AsifTopBar
 import com.example.ui.components.GlassCard
 import com.example.ui.components.StatusPill
+import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import com.example.util.PermissionsHelper
@@ -52,7 +61,10 @@ fun PermissionsScreen(
 ) {
     val state by viewModel.snapshot.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    var diagText by remember { mutableStateOf(SmartPasteAccessibilityService.latestDiagnostics()) }
+    var diagCopied by remember { mutableStateOf(false) }
 
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -64,6 +76,8 @@ fun PermissionsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refresh(context)
+                diagText = SmartPasteAccessibilityService.latestDiagnostics()
+                diagCopied = false
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -140,6 +154,78 @@ fun PermissionsScreen(
                         testTag = "perm_fgs_card",
                         onAction = {}
                     )
+
+                    val serviceConnected = SmartPasteAccessibilityService.instance != null
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("perm_diagnostics_card"),
+                        contentPadding = 14.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Automation Diagnostics",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StatusPill(
+                                label = if (serviceConnected) "Connected" else "Offline",
+                                color = if (serviceConnected) StatusSuccess else StatusWarning
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = if (diagText.isBlank()) {
+                                "No UI snapshot recorded yet. Run Island Setup to capture privacy-safe structure logs (package, class, view ID, bounds — never passwords or typed text)."
+                            } else {
+                                diagText
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            ),
+                            color = if (diagText.isBlank()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                ElectricBlue
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    SmartPasteAccessibilityService.instance?.buildDiagnosticSnapshot()
+                                    diagText = SmartPasteAccessibilityService.latestDiagnostics()
+                                    diagCopied = false
+                                },
+                                enabled = serviceConnected,
+                                modifier = Modifier.testTag("diag_refresh_button")
+                            ) {
+                                Text("Capture")
+                            }
+                            if (diagText.isNotBlank()) {
+                                Button(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(diagText))
+                                        diagCopied = true
+                                    },
+                                    modifier = Modifier.testTag("diag_copy_button")
+                                ) {
+                                    Text(if (diagCopied) "Copied" else "Copy")
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
             }
         }

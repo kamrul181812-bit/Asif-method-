@@ -139,7 +139,7 @@ class DashboardViewModel(
 
     fun startIslandSetup(context: Context) {
         refreshPermissions(context)
-        if (!_permSnapshot.value.accessibilityGranted) {
+        if (!_permSnapshot.value.accessibilityGranted || !automationEngine.bridge.isAccessibilityConnected()) {
             _needsAccessibilityFor.value = "Island Setup Automation"
             return
         }
@@ -148,7 +148,7 @@ class DashboardViewModel(
 
     fun resumeIslandSetup(context: Context) {
         refreshPermissions(context)
-        if (!_permSnapshot.value.accessibilityGranted) {
+        if (!_permSnapshot.value.accessibilityGranted || !automationEngine.bridge.isAccessibilityConnected()) {
             _needsAccessibilityFor.value = "Island Setup Automation"
             return
         }

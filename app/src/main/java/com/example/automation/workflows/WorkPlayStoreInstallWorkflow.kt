@@ -41,27 +41,32 @@ class WorkPlayStoreInstallWorkflow(
         }
 
         onProgress("Opening Work Play Store", "${queue.size} app(s) queued")
-        val openedWorkStore = engine.openApp(
-            packageName = OverlayLayoutPlanner.PLAY_STORE_PACKAGE,
-            workProfile = true
-        )
-        if (!openedWorkStore) {
+        val launchResult = bridge.openWorkAppDetailed(OverlayLayoutPlanner.PLAY_STORE_PACKAGE)
+        if (!launchResult.isSuccess) {
             return WorkflowResult.Failed(
                 failedStep = "Open Work Play Store",
-                reason = "Could not open Play Store in the Island Work Profile. Make sure the Work Profile is created and unlocked."
+                reason = launchResult.userMessage()
             )
         }
 
-        engine.waitForScreen(
+        val storeOpened = engine.waitForScreen(
             timeoutMs = 8_000L,
             expectedPackage = OverlayLayoutPlanner.PLAY_STORE_PACKAGE
         )
+        if (!storeOpened) {
+            val active = bridge.activePackageName().orEmpty()
+            if (active != OverlayLayoutPlanner.PLAY_STORE_PACKAGE) {
+                return WorkflowResult.Failed(
+                    failedStep = "Open Work Play Store",
+                    reason = "Work Profile Play Store did not appear in the foreground. Unlock the Work Profile and retry."
+                )
+            }
+        }
 
         var installedCount = 0
         var skippedCount = 0
         var unavailableCount = 0
         var failedCount = 0
-        val hasSeparateWorkProfile = bridge.hasWorkProfile()
 
         for ((index, item) in queue.withIndex()) {
             val stepLabel = "App ${index + 1}/${queue.size}"
@@ -87,25 +92,16 @@ class WorkPlayStoreInstallWorkflow(
                 continue
             }
 
-            onProgress(stepLabel, "Opening ${item.displayName}")
-            val reachedListing = if (hasSeparateWorkProfile) {
-                // Keep lookup strictly inside the already-opened Work Profile Play Store first!
-                val searchedInWork = searchPlayStoreForPackage(engine, item.packageName)
-                if (searchedInWork) {
-                    true
-                } else {
-                    bridge.openPlayListingInWorkProfile(item.packageName)
-                }
-            } else {
-                val openedListing = bridge.openPlayListingInWorkProfile(item.packageName)
-                if (openedListing) true else searchPlayStoreForPackage(engine, item.packageName)
-            }
+            onProgress(stepLabel, "Searching ${item.displayName} in Work Play Store")
+            // Strictly search inside the already-opened Work Profile Play Store.
+            // Never fire a personal-profile market:// intent as a fallback.
+            val reachedListing = searchPlayStoreForPackage(engine, item.packageName)
 
             if (!reachedListing) {
                 queueRepository.updateItemStatus(
                     item.id,
                     InstallQueueItem.STATUS_FAILED,
-                    "Could not open or verify ${item.packageName} in Work Play Store."
+                    "Could not find/verify ${item.packageName} inside Work Profile Play Store."
                 )
                 failedCount++
                 continue

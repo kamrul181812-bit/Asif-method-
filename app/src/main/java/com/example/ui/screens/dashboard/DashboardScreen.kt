@@ -211,7 +211,7 @@ fun DashboardScreen(
                             Spacer(modifier = Modifier.height(5.dp))
                             Text(
                                 text = if (state.isLauncherEnabled) {
-                                    "Tap hub to reset • Chevron toggles shortcuts"
+                                    "Tap logo to show/hide • Hold logo to reset"
                                 } else {
                                     "Enable overlay for quick paste & V2 workflows"
                                 },

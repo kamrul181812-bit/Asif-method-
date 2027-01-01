@@ -273,7 +273,7 @@ class AsifsMethodV2RobolectricTest {
     @Test
     fun workPlayWorkflowSkipsEmptyHandlesFalsePositivesAndRecordsOutcomes() = runTest {
         val bridge = FakeAutomationBridge()
-        bridge.separateWorkProfile = false // exercise direct listing + verification flow
+        bridge.separateWorkProfile = true
         bridge.activePkg = OverlayLayoutPlanner.PLAY_STORE_PACKAGE
         val engine = AutomationEngine({ bridge }, queueRepo)
         val workflow = WorkPlayStoreInstallWorkflow(queueRepo)
@@ -286,32 +286,45 @@ class AsifsMethodV2RobolectricTest {
         queueRepo.addFromInput("com.to.install")
         bridge.workInstalledApps.add("com.already.installed")
 
+        var personalFallbackCalled = false
+        bridge.onOpenPlayListing = {
+            personalFallbackCalled = true
+            false
+        }
+
         var currentPkg = ""
-        bridge.onOpenPlayListing = { pkg ->
+        val searchBtn = UiNodeRef("Search", "Search Google Play", "search_bar", "TextView", true, false, true, false, "0,0,10,10")
+        val searchInput = UiNodeRef("", "Search", "search_box", "EditText", true, true, true, false, "0,0,10,10")
+        bridge.nodes = listOf(searchBtn, searchInput)
+
+        bridge.onSetTextAction = { _, pkg ->
             currentPkg = pkg
             if (pkg == "com.not.available") {
-                bridge.screenTexts = listOf("Item not found")
-                bridge.nodes = emptyList()
+                bridge.screenTexts = listOf(pkg, "Item not found")
+                bridge.nodes = listOf(searchBtn, searchInput)
             } else if (pkg == "com.to.install") {
-                // Deliberately include "accept" and "installed on 10M+ devices" prose to prove
-                // we do NOT false-trigger approval pause or already-installed skip!
                 bridge.screenTexts = listOf(
+                    pkg,
                     "Install",
                     "Installed on 10M+ devices and accepts secure payments."
                 )
                 bridge.nodes = listOf(
-                    UiNodeRef("Install", "Install", "install_btn", "Button", true, false, true, false, "0,0,10,10")
+                    searchBtn,
+                    searchInput,
+                    UiNodeRef("Install", "Install", "install_btn", "Button", true, false, true, false, "0,10,10,20")
                 )
             }
             true
         }
-        bridge.onClickAction = {
-            if (currentPkg == "com.to.install") {
+        bridge.onClickAction = { clicked ->
+            if (clicked.text == "Install" && currentPkg == "com.to.install") {
                 bridge.workInstalledApps.add("com.to.install")
-                bridge.screenTexts = listOf("Open", "Uninstall")
+                bridge.screenTexts = listOf(currentPkg, "Open", "Uninstall")
                 bridge.nodes = listOf(
-                    UiNodeRef("Open", "Open", "open_btn", "Button", true, false, true, false, "0,0,10,10"),
-                    UiNodeRef("Uninstall", "Uninstall", "uninstall_btn", "Button", true, false, true, false, "10,0,20,10")
+                    searchBtn,
+                    searchInput,
+                    UiNodeRef("Open", "Open", "open_btn", "Button", true, false, true, false, "0,10,10,20"),
+                    UiNodeRef("Uninstall", "Uninstall", "uninstall_btn", "Button", true, false, true, false, "10,10,20,20")
                 )
             }
             true
@@ -319,6 +332,7 @@ class AsifsMethodV2RobolectricTest {
 
         val result = workflow.execute(engine, { _, _ -> }, { })
         assertTrue(result is WorkflowResult.Success)
+        assertFalse("Must never call personal-profile market:// fallback", personalFallbackCalled)
         val statuses = queueRepo.getAllItems().associate { it.packageName to it.status }
         assertEquals(InstallQueueItem.STATUS_SKIPPED, statuses["com.already.installed"])
         assertEquals(InstallQueueItem.STATUS_UNAVAILABLE, statuses["com.not.available"])

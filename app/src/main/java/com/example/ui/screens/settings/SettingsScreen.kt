@@ -23,7 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Backup
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.RocketLaunch
@@ -123,12 +122,11 @@ fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Island above • Work Play below • Chevron toggles",
+                                    text = "Tap logo to expand • Long-press logo to reset",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = ElectricBlue
                                 )
                             }
-                            val chevronSize = (settings.iconSizeDp * 0.48f).dp
                             Column(
                                 modifier = Modifier.alpha(settings.buttonOpacity),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -148,47 +146,10 @@ fun SettingsScreen(
                                         modifier = Modifier.size((settings.iconSizeDp * 0.34f).dp)
                                     )
                                 }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    if (settings.dockSide == UserSettings.DOCK_RIGHT) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(chevronSize)
-                                                .clip(CircleShape)
-                                                .background(ElectricBlue.copy(alpha = 0.18f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.KeyboardArrowUp,
-                                                contentDescription = null,
-                                                tint = ElectricBlue,
-                                                modifier = Modifier.size(chevronSize * 0.72f)
-                                            )
-                                        }
-                                    }
-                                    AsifLogoBadge(
-                                        size = (settings.buttonSizeDp * 0.76f).dp,
-                                        glowActive = settings.isLauncherEnabled
-                                    )
-                                    if (settings.dockSide == UserSettings.DOCK_LEFT) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(chevronSize)
-                                                .clip(CircleShape)
-                                                .background(ElectricBlue.copy(alpha = 0.18f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.KeyboardArrowUp,
-                                                contentDescription = null,
-                                                tint = ElectricBlue,
-                                                modifier = Modifier.size(chevronSize * 0.72f)
-                                            )
-                                        }
-                                    }
-                                }
+                                AsifLogoBadge(
+                                    size = (settings.buttonSizeDp * 0.76f).dp,
+                                    glowActive = settings.isLauncherEnabled
+                                )
                                 Box(
                                     modifier = Modifier
                                         .size((settings.iconSizeDp * 0.65f).dp)

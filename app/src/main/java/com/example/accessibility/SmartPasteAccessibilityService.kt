@@ -1,6 +1,8 @@
 package com.example.accessibility
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
@@ -11,6 +13,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.ArrayDeque
 
 /**
  * Single reusable AccessibilityService supporting:
@@ -40,6 +43,7 @@ class SmartPasteAccessibilityService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            AccessibilityEvent.TYPE_VIEW_CLICKED,
             AccessibilityEvent.TYPE_VIEW_FOCUSED,
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
                 uiEvents.tryEmit(Unit)
@@ -177,21 +181,29 @@ class SmartPasteAccessibilityService : AccessibilityService() {
 
     /**
      * Collects a consistent snapshot of the active window's UI nodes in one bounded pass.
+     * Captures unlabeled clickable ImageButton/ImageView nodes (such as Island's bottom-right
+     * down-chevron control) plus numeric bounds and parentClickable metadata.
      * Never leaks live AccessibilityNodeInfo references outside this service.
      */
     fun snapshotNodes(maxNodes: Int = MAX_SNAPSHOT_NODES): List<UiNodeRef> {
         val root = rootInActiveWindow ?: return emptyList()
         return try {
-            val out = ArrayList<UiNodeRef>(64)
+            val out = ArrayList<UiNodeRef>(80)
             traverse(root, maxNodes = maxNodes) { node ->
                 val isVisible = node.isVisibleToUser
                 val hasText = !node.isPassword && (
                     !node.text.isNullOrBlank() ||
                         !node.contentDescription.isNullOrBlank()
                     )
-                val isInteresting = hasText || node.isClickable || node.isScrollable || node.isEditable
+                val cls = node.className?.toString().orEmpty()
+                val isIconControl = cls.contains("ImageButton", ignoreCase = true) ||
+                    cls.contains("ImageView", ignoreCase = true) ||
+                    cls.endsWith("Button", ignoreCase = true)
+                val hasId = !node.viewIdResourceName.isNullOrBlank()
+                val isInteresting = hasText || node.isClickable || node.isScrollable ||
+                    node.isEditable || (isIconControl && (node.isEnabled || hasId))
                 if (isVisible && isInteresting) {
-                    out.add(toRef(node))
+                    out.add(toRef(node, computeParentClickable = !node.isClickable && isIconControl || hasText))
                 }
             }
             out
@@ -199,6 +211,89 @@ class SmartPasteAccessibilityService : AccessibilityService() {
             emptyList()
         } finally {
             safeRecycle(root)
+        }
+    }
+
+    /**
+     * Records a privacy-safe structural snapshot for troubleshooting Island/Play Store UI trees.
+     * Never records passwords, OTPs, or editable field text.
+     */
+    fun buildDiagnosticSnapshot(maxLines: Int = 35): String {
+        val root = rootInActiveWindow ?: return "pkg=<none> (no active root)"
+        return try {
+            val pkg = root.packageName?.toString().orEmpty()
+            val lines = mutableListOf<String>()
+            lines.add("pkg=$pkg")
+            var count = 0
+            traverse(root, maxNodes = MAX_TRAVERSAL_NODES) { node ->
+                if (count >= maxLines) return@traverse
+                if (!node.isVisibleToUser) return@traverse
+                val cls = node.className?.toString()?.substringAfterLast('.').orEmpty()
+                val id = node.viewIdResourceName?.substringAfterLast('/').orEmpty()
+                val desc = if (node.isPassword || node.isEditable) "" else {
+                    node.contentDescription?.toString()?.trim()?.take(28).orEmpty()
+                }
+                val isInteractive = node.isClickable || node.isScrollable ||
+                    cls.contains("Button", ignoreCase = true) ||
+                    cls.contains("Image", ignoreCase = true) ||
+                    id.isNotEmpty() || desc.isNotEmpty()
+                if (!isInteractive) return@traverse
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                val labelHint = when {
+                    node.isPassword || node.isEditable -> "<redacted>"
+                    desc.isNotEmpty() -> "desc='$desc'"
+                    else -> ""
+                }
+                lines.add(
+                    "$cls id='$id' click=${node.isClickable} en=${node.isEnabled} " +
+                        "scr=${node.isScrollable} [${r.left},${r.top},${r.right},${r.bottom}] $labelHint".trim()
+                )
+                count++
+            }
+            val summary = lines.joinToString("\n")
+            recordDiagnostic(summary)
+            summary
+        } catch (_: Exception) {
+            "pkg=<error>"
+        } finally {
+            safeRecycle(root)
+        }
+    }
+
+    /**
+     * Performs a bounded vertical swipe upward (scrolling page content downward) using
+     * AccessibilityService.dispatchGesture. Only invoked as a fallback when no accessible
+     * down-arrow or scrollable ACTION_SCROLL_FORWARD node works.
+     */
+    fun performSafeSwipeUp(
+        xFraction: Float = 0.5f,
+        startYFraction: Float = 0.72f,
+        endYFraction: Float = 0.30f,
+        durationMs: Long = 320L
+    ): Boolean {
+        return try {
+            val dm = resources.displayMetrics
+            val w = dm.widthPixels.coerceAtLeast(320)
+            val h = dm.heightPixels.coerceAtLeast(480)
+            val x = (w * xFraction.coerceIn(0.25f, 0.75f))
+            val startY = (h * startYFraction.coerceIn(0.45f, 0.85f))
+            val endY = (h * endYFraction.coerceIn(0.15f, 0.55f))
+            if (startY <= endY + 40f) return false
+
+            val path = Path().apply {
+                moveTo(x, startY)
+                lineTo(x, endY)
+            }
+            val stroke = GestureDescription.StrokeDescription(
+                path,
+                0L,
+                durationMs.coerceIn(180L, 600L)
+            )
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            dispatchGesture(gesture, null, null)
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -430,22 +525,26 @@ class SmartPasteAccessibilityService : AccessibilityService() {
     private fun findMatchingNode(root: AccessibilityNodeInfo, ref: UiNodeRef): AccessibilityNodeInfo? {
         val targetNormText = UiTextNormalizer.normalize(ref.text)
         val targetNormDesc = UiTextNormalizer.normalize(ref.contentDescription)
+        val targetIsUnlabeled = targetNormText.isEmpty() && targetNormDesc.isEmpty()
         var exactIdBoundsText: AccessibilityNodeInfo? = null
         var boundsAndText: AccessibilityNodeInfo? = null
         var idAndTextUnique: AccessibilityNodeInfo? = null
+        var unlabeledBoundsClassUnique: AccessibilityNodeInfo? = null
         var idAndTextCount = 0
+        var unlabeledBoundsCount = 0
 
         traverse(root) { node ->
-            val candidate = toRef(node)
+            val candidate = toRef(node, computeParentClickable = false)
             val textMatch = UiTextNormalizer.normalize(candidate.text) == targetNormText &&
                 UiTextNormalizer.normalize(candidate.contentDescription) == targetNormDesc
             val idMatch = ref.viewIdResourceName.isNotEmpty() &&
                 candidate.viewIdResourceName == ref.viewIdResourceName
             val boundsMatch = candidate.boundsKey == ref.boundsKey
+            val classMatch = ref.className.isEmpty() || candidate.className == ref.className
 
             if (idMatch && boundsMatch && textMatch && exactIdBoundsText == null) {
                 exactIdBoundsText = AccessibilityNodeInfo.obtain(node)
-            } else if (boundsMatch && textMatch && boundsAndText == null) {
+            } else if (boundsMatch && textMatch && !targetIsUnlabeled && boundsAndText == null) {
                 boundsAndText = AccessibilityNodeInfo.obtain(node)
             }
             if (idMatch && textMatch) {
@@ -454,16 +553,54 @@ class SmartPasteAccessibilityService : AccessibilityService() {
                     idAndTextUnique = AccessibilityNodeInfo.obtain(node)
                 }
             }
+            if (targetIsUnlabeled && boundsMatch && classMatch && node.isVisibleToUser && node.isEnabled) {
+                unlabeledBoundsCount++
+                if (unlabeledBoundsClassUnique == null) {
+                    unlabeledBoundsClassUnique = AccessibilityNodeInfo.obtain(node)
+                }
+            }
         }
 
         val chosen = exactIdBoundsText
             ?: boundsAndText
             ?: (if (idAndTextCount == 1) idAndTextUnique else null)
+            ?: (if (unlabeledBoundsCount == 1) unlabeledBoundsClassUnique else null)
 
         if (exactIdBoundsText !== chosen) safeRecycle(exactIdBoundsText)
         if (boundsAndText !== chosen) safeRecycle(boundsAndText)
         if (idAndTextUnique !== chosen) safeRecycle(idAndTextUnique)
+        if (unlabeledBoundsClassUnique !== chosen) safeRecycle(unlabeledBoundsClassUnique)
         return chosen
+    }
+
+    private fun hasClickableAncestor(node: AccessibilityNodeInfo, maxDepth: Int = 4): Boolean {
+        var current: AccessibilityNodeInfo? = try {
+            node.parent
+        } catch (_: Exception) {
+            null
+        }
+        var depth = 0
+        while (current != null && depth < maxDepth) {
+            val isClickable = try {
+                current.isClickable && current.isEnabled
+            } catch (_: Exception) {
+                false
+            }
+            if (isClickable) {
+                safeRecycle(current)
+                return true
+            }
+            val next = try {
+                current.parent
+            } catch (_: Exception) {
+                null
+            }
+            safeRecycle(current)
+            current = next
+            depth++
+        }
+        safeRecycle(current)
+        return false
     }
 
     private fun collectTextsInternal(
@@ -520,9 +657,10 @@ class SmartPasteAccessibilityService : AccessibilityService() {
         walk(node, 0)
     }
 
-    private fun toRef(node: AccessibilityNodeInfo): UiNodeRef {
+    private fun toRef(node: AccessibilityNodeInfo, computeParentClickable: Boolean = false): UiNodeRef {
         val rect = Rect()
         node.getBoundsInScreen(rect)
+        val parentClick = if (computeParentClickable) hasClickableAncestor(node) else false
         return UiNodeRef(
             text = if (node.isPassword) "" else node.text?.toString()?.trim().orEmpty(),
             contentDescription = if (node.isPassword) "" else node.contentDescription?.toString()?.trim().orEmpty(),
@@ -533,7 +671,12 @@ class SmartPasteAccessibilityService : AccessibilityService() {
             isEnabled = node.isEnabled,
             isScrollable = node.isScrollable,
             boundsKey = "${rect.left},${rect.top},${rect.right},${rect.bottom}",
-            isVisibleToUser = node.isVisibleToUser
+            isVisibleToUser = node.isVisibleToUser,
+            left = rect.left,
+            top = rect.top,
+            right = rect.right,
+            bottom = rect.bottom,
+            parentClickable = parentClick
         )
     }
 
@@ -574,6 +717,22 @@ class SmartPasteAccessibilityService : AccessibilityService() {
         private const val MAX_TRAVERSAL_NODES = 400
         private const val MAX_SNAPSHOT_NODES = 250
         private const val MAX_ANCESTOR_WALK = 6
+        private const val MAX_DIAGNOSTIC_ENTRIES = 12
+
+        private val diagnosticRing = ArrayDeque<String>()
+
+        fun recordDiagnostic(entry: String) {
+            synchronized(diagnosticRing) {
+                if (diagnosticRing.size >= MAX_DIAGNOSTIC_ENTRIES) {
+                    diagnosticRing.removeFirst()
+                }
+                diagnosticRing.addLast(entry)
+            }
+        }
+
+        fun latestDiagnostics(): String = synchronized(diagnosticRing) {
+            diagnosticRing.lastOrNull().orEmpty()
+        }
 
         @Volatile
         var instance: SmartPasteAccessibilityService? = null

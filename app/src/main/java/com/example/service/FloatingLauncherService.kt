@@ -90,7 +90,38 @@ class FloatingLauncherService : Service() {
                 }
             },
             onWorkPlayLongPressed = {
-                container.startWorkPlayStoreInstall()
+                if (!PermissionsHelper.isAccessibilityServiceEnabled(this)) {
+                    Toast.makeText(
+                        this,
+                        "Enable Accessibility Service in Permissions to run Work Play Store install.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@FloatingOverlayManager
+                }
+                if (!container.automationBridge.isAccessibilityConnected()) {
+                    Toast.makeText(
+                        this,
+                        "Accessibility Service is not connected yet. Toggle it off and on in Settings.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@FloatingOverlayManager
+                }
+                if (!container.automationBridge.hasWorkProfile()) {
+                    Toast.makeText(
+                        this,
+                        "No Android Work Profile found. Finish Island setup first (never opens personal Play Store).",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@FloatingOverlayManager
+                }
+                val started = container.startWorkPlayStoreInstall()
+                if (!started) {
+                    Toast.makeText(
+                        this,
+                        "Already running — ${container.automationEngine.currentStatusSummary()}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             },
             onHubResetTapped = {
                 serviceScope.launch(Dispatchers.IO) {
