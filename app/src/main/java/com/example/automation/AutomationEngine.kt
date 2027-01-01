@@ -51,6 +51,31 @@ class AutomationEngine(
     fun isRunning(): Boolean = activeJob?.isActive == true
 
     /**
+     * Returns a short human-readable summary of the active workflow for non-spammy
+     * duplicate long-press feedback.
+     */
+    fun currentStatusSummary(): String {
+        return when (val current = _state.value) {
+            is AutomationState.Running ->
+                "${current.workflowName}: ${current.stepLabel}"
+
+            is AutomationState.WaitingForUser ->
+                "${current.workflowName}: ${current.reason}"
+
+            is AutomationState.Completed ->
+                "${current.workflowName}: ${current.summary}"
+
+            is AutomationState.Failed ->
+                "${current.workflowName} failed (${current.failedStep})"
+
+            is AutomationState.Cancelled ->
+                "${current.workflowName} cancelled"
+
+            AutomationState.Idle -> "Ready"
+        }
+    }
+
+    /**
      * Launches a workflow only if no other workflow is currently active.
      * Returns false when a session is already running (preventing duplicates).
      */

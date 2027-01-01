@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.os.Build
 import android.os.IBinder
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.AsifsMethodApp
@@ -63,7 +64,30 @@ class FloatingLauncherService : Service() {
                 }
             },
             onIslandLongPressed = {
-                container.startIslandSetup()
+                if (!PermissionsHelper.isAccessibilityServiceEnabled(this)) {
+                    Toast.makeText(
+                        this,
+                        "Enable Accessibility Service in Permissions to run Island Setup.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@FloatingOverlayManager
+                }
+                if (!container.automationBridge.isAccessibilityConnected()) {
+                    Toast.makeText(
+                        this,
+                        "Accessibility Service is not connected yet. Toggle it off and on in Settings.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@FloatingOverlayManager
+                }
+                val started = container.startIslandSetup()
+                if (!started) {
+                    Toast.makeText(
+                        this,
+                        "Already running — ${container.automationEngine.currentStatusSummary()}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             },
             onWorkPlayLongPressed = {
                 container.startWorkPlayStoreInstall()

@@ -151,14 +151,14 @@ class InstallManagerViewModel(
     fun startIslandSetup() {
         val started = automationEngine.startWorkflow(IslandSetupWorkflow())
         if (!started) {
-            _feedback.value = "Another automation is currently running." to true
+            _feedback.value = "Already running — ${automationEngine.currentStatusSummary()}" to true
         }
     }
 
     fun startWorkPlayStoreInstall() {
         val started = automationEngine.startWorkflow(WorkPlayStoreInstallWorkflow(queueRepository))
         if (!started) {
-            _feedback.value = "Another automation is currently running." to true
+            _feedback.value = "Already running — ${automationEngine.currentStatusSummary()}" to true
         }
     }
 

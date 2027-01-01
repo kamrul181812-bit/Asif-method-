@@ -323,6 +323,7 @@ fun DashboardScreen(
                         AutomationBanner(
                             state = state.automationState,
                             onStop = viewModel::stopAutomation,
+                            onResumeIsland = { viewModel.resumeIslandSetup(context) },
                             onOpenManager = onInstallManager,
                             onDismiss = viewModel::dismissAutomationState
                         )
@@ -659,6 +660,7 @@ private fun AutomationLaunchCard(
 private fun AutomationBanner(
     state: AutomationState,
     onStop: () -> Unit,
+    onResumeIsland: () -> Unit,
     onOpenManager: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -722,6 +724,14 @@ private fun AutomationBanner(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    if (state.workflowName == com.example.automation.workflows.IslandSetupWorkflow.WORKFLOW_NAME) {
+                        TextButton(
+                            onClick = onResumeIsland,
+                            modifier = Modifier.testTag("dashboard_resume_island_button")
+                        ) {
+                            Text("Resume", color = ElectricBlue)
+                        }
+                    }
                     TextButton(onClick = onStop) {
                         Text("Stop", color = StatusDanger)
                     }
@@ -758,8 +768,17 @@ private fun AutomationBanner(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    TextButton(onClick = onOpenManager) {
-                        Text("Review")
+                    if (state.workflowName == com.example.automation.workflows.IslandSetupWorkflow.WORKFLOW_NAME) {
+                        TextButton(
+                            onClick = onResumeIsland,
+                            modifier = Modifier.testTag("dashboard_retry_island_button")
+                        ) {
+                            Text("Resume", color = ElectricBlue)
+                        }
+                    } else {
+                        TextButton(onClick = onOpenManager) {
+                            Text("Review")
+                        }
                     }
                     IconButton(onClick = onDismiss) {
                         Icon(

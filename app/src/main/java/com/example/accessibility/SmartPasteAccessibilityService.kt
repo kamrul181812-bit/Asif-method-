@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.automation.UiNodeRef
+import com.example.automation.UiTextNormalizer
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.firstOrNull
@@ -39,7 +40,8 @@ class SmartPasteAccessibilityService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
-            AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
+            AccessibilityEvent.TYPE_VIEW_FOCUSED,
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
                 uiEvents.tryEmit(Unit)
             }
         }
@@ -128,9 +130,31 @@ class SmartPasteAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return ""
         return try {
             val texts = mutableListOf<String>()
-            collectTextsInternal(root, texts, limit = 16)
+            var visibleNodeCount = 0
+            var scrollableFingerprint = ""
+            traverse(root) { node ->
+                if (node.isVisibleToUser) {
+                    visibleNodeCount++
+                    if (node.isScrollable && scrollableFingerprint.isEmpty()) {
+                        val r = Rect()
+                        node.getBoundsInScreen(r)
+                        scrollableFingerprint = "${r.width()}x${r.height()}"
+                    }
+                    if (texts.size < 20 && !node.isPassword) {
+                        val t = node.text?.toString()?.trim()
+                        if (!t.isNullOrEmpty()) {
+                            texts.add(UiTextNormalizer.normalize(t))
+                        } else {
+                            val d = node.contentDescription?.toString()?.trim()
+                            if (!d.isNullOrEmpty()) {
+                                texts.add(UiTextNormalizer.normalize(d))
+                            }
+                        }
+                    }
+                }
+            }
             val pkg = root.packageName?.toString().orEmpty()
-            "$pkg|${texts.joinToString("|")}"
+            "$pkg|$visibleNodeCount|$scrollableFingerprint|${texts.joinToString("|")}"
         } catch (_: Exception) {
             ""
         } finally {
@@ -138,11 +162,38 @@ class SmartPasteAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun collectVisibleTexts(limit: Int = 60): List<String> {
+    fun collectVisibleTexts(limit: Int = 100): List<String> {
         val root = rootInActiveWindow ?: return emptyList()
         return try {
             val out = mutableListOf<String>()
-            collectTextsInternal(root, out, limit)
+            collectTextsInternal(root, out, limit, depth = 0)
+            out
+        } catch (_: Exception) {
+            emptyList()
+        } finally {
+            safeRecycle(root)
+        }
+    }
+
+    /**
+     * Collects a consistent snapshot of the active window's UI nodes in one bounded pass.
+     * Never leaks live AccessibilityNodeInfo references outside this service.
+     */
+    fun snapshotNodes(maxNodes: Int = MAX_SNAPSHOT_NODES): List<UiNodeRef> {
+        val root = rootInActiveWindow ?: return emptyList()
+        return try {
+            val out = ArrayList<UiNodeRef>(64)
+            traverse(root, maxNodes = maxNodes) { node ->
+                val isVisible = node.isVisibleToUser
+                val hasText = !node.isPassword && (
+                    !node.text.isNullOrBlank() ||
+                        !node.contentDescription.isNullOrBlank()
+                    )
+                val isInteresting = hasText || node.isClickable || node.isScrollable || node.isEditable
+                if (isVisible && isInteresting) {
+                    out.add(toRef(node))
+                }
+            }
             out
         } catch (_: Exception) {
             emptyList()
@@ -157,16 +208,21 @@ class SmartPasteAccessibilityService : AccessibilityService() {
         clickableOnly: Boolean
     ): List<UiNodeRef> {
         val root = rootInActiveWindow ?: return emptyList()
+        val normalizedCandidates = candidates.map { UiTextNormalizer.normalize(it) }.filter { it.isNotEmpty() }
+        if (normalizedCandidates.isEmpty()) return emptyList()
         return try {
             val matches = mutableListOf<UiNodeRef>()
             traverse(root) { node ->
-                val text = node.text?.toString()?.trim().orEmpty()
-                if (text.isNotEmpty() && (!clickableOnly || node.isClickable)) {
-                    val matched = candidates.any { candidate ->
-                        if (exact) text.equals(candidate, ignoreCase = true)
-                        else text.contains(candidate, ignoreCase = true)
+                if (!node.isPassword && node.isVisibleToUser && (!clickableOnly || node.isClickable)) {
+                    val raw = node.text?.toString()?.trim().orEmpty()
+                    val norm = UiTextNormalizer.normalize(raw)
+                    if (norm.isNotEmpty()) {
+                        val matched = normalizedCandidates.any { candidate ->
+                            if (exact) norm == candidate
+                            else (" $norm ").contains(" $candidate ") || norm.contains(candidate)
+                        }
+                        if (matched) matches.add(toRef(node))
                     }
-                    if (matched) matches.add(toRef(node))
                 }
             }
             matches
@@ -182,13 +238,20 @@ class SmartPasteAccessibilityService : AccessibilityService() {
         clickableOnly: Boolean
     ): List<UiNodeRef> {
         val root = rootInActiveWindow ?: return emptyList()
+        val normalizedCandidates = candidates.map { UiTextNormalizer.normalize(it) }.filter { it.isNotEmpty() }
+        if (normalizedCandidates.isEmpty()) return emptyList()
         return try {
             val matches = mutableListOf<UiNodeRef>()
             traverse(root) { node ->
-                val desc = node.contentDescription?.toString()?.trim().orEmpty()
-                if (desc.isNotEmpty() && (!clickableOnly || node.isClickable)) {
-                    val matched = candidates.any { desc.contains(it, ignoreCase = true) }
-                    if (matched) matches.add(toRef(node))
+                if (!node.isPassword && node.isVisibleToUser && (!clickableOnly || node.isClickable)) {
+                    val raw = node.contentDescription?.toString()?.trim().orEmpty()
+                    val norm = UiTextNormalizer.normalize(raw)
+                    if (norm.isNotEmpty()) {
+                        val matched = normalizedCandidates.any { candidate ->
+                            (" $norm ").contains(" $candidate ") || norm.contains(candidate)
+                        }
+                        if (matched) matches.add(toRef(node))
+                    }
                 }
             }
             matches
@@ -275,14 +338,52 @@ class SmartPasteAccessibilityService : AccessibilityService() {
     fun scrollActiveWindowForward(): Boolean {
         val root = rootInActiveWindow ?: return false
         return try {
-            var scrollableNode: AccessibilityNodeInfo? = null
+            var bestNode: AccessibilityNodeInfo? = null
+            var bestScore = Long.MIN_VALUE
+            val rect = Rect()
             traverse(root) { node ->
-                if (scrollableNode == null && node.isScrollable && node.isEnabled) {
-                    scrollableNode = AccessibilityNodeInfo.obtain(node)
+                if (!node.isScrollable || !node.isEnabled || !node.isVisibleToUser) return@traverse
+                val canScrollDown = node.actionList.any {
+                    it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
+                }
+                val canScrollForward = node.actionList.any {
+                    it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                }
+                if (!canScrollDown && !canScrollForward) return@traverse
+
+                node.getBoundsInScreen(rect)
+                val w = rect.width().coerceAtLeast(0).toLong()
+                val h = rect.height().coerceAtLeast(0).toLong()
+                val area = w * h
+                if (area <= 0L) return@traverse
+
+                val cls = node.className?.toString().orEmpty()
+                val looksVertical = cls.contains("ScrollView", ignoreCase = true) ||
+                    cls.contains("ListView", ignoreCase = true) ||
+                    cls.contains("RecyclerView", ignoreCase = true) ||
+                    cls.contains("WebView", ignoreCase = true) ||
+                    h >= w
+                val score = area +
+                    (if (canScrollDown) 1_000_000L else 0L) +
+                    (if (looksVertical) 500_000L else -500_000L)
+
+                if (score > bestScore) {
+                    bestScore = score
+                    safeRecycle(bestNode)
+                    bestNode = AccessibilityNodeInfo.obtain(node)
                 }
             }
-            val target = scrollableNode ?: return false
+            val target = bestNode ?: return false
             try {
+                val supportsDown = target.actionList.any {
+                    it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
+                }
+                if (supportsDown) {
+                    val okDown = target.performAction(
+                        AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
+                    )
+                    if (okDown) return true
+                }
                 target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
             } finally {
                 safeRecycle(target)
@@ -305,12 +406,13 @@ class SmartPasteAccessibilityService : AccessibilityService() {
     // --- Internal helpers ---
 
     private fun clickNodeOrAncestor(node: AccessibilityNodeInfo): Boolean {
-        if (node.isClickable && node.isEnabled) {
+        if (!node.isEnabled) return false
+        if (node.isClickable) {
             return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         }
         var current: AccessibilityNodeInfo? = node.parent
         var depth = 0
-        while (current != null && depth < 5) {
+        while (current != null && depth < MAX_ANCESTOR_WALK) {
             if (current.isClickable && current.isEnabled) {
                 val ok = current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 safeRecycle(current)
@@ -322,59 +424,100 @@ class SmartPasteAccessibilityService : AccessibilityService() {
             depth++
         }
         safeRecycle(current)
-        return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        return false
     }
 
     private fun findMatchingNode(root: AccessibilityNodeInfo, ref: UiNodeRef): AccessibilityNodeInfo? {
-        var found: AccessibilityNodeInfo? = null
+        val targetNormText = UiTextNormalizer.normalize(ref.text)
+        val targetNormDesc = UiTextNormalizer.normalize(ref.contentDescription)
+        var exactIdBoundsText: AccessibilityNodeInfo? = null
+        var boundsAndText: AccessibilityNodeInfo? = null
+        var idAndTextUnique: AccessibilityNodeInfo? = null
+        var idAndTextCount = 0
+
         traverse(root) { node ->
-            if (found != null) return@traverse
             val candidate = toRef(node)
+            val textMatch = UiTextNormalizer.normalize(candidate.text) == targetNormText &&
+                UiTextNormalizer.normalize(candidate.contentDescription) == targetNormDesc
+            val idMatch = ref.viewIdResourceName.isNotEmpty() &&
+                candidate.viewIdResourceName == ref.viewIdResourceName
             val boundsMatch = candidate.boundsKey == ref.boundsKey
-            val textMatch = candidate.text == ref.text && candidate.contentDescription == ref.contentDescription
-            if (boundsMatch && textMatch) {
-                found = AccessibilityNodeInfo.obtain(node)
+
+            if (idMatch && boundsMatch && textMatch && exactIdBoundsText == null) {
+                exactIdBoundsText = AccessibilityNodeInfo.obtain(node)
+            } else if (boundsMatch && textMatch && boundsAndText == null) {
+                boundsAndText = AccessibilityNodeInfo.obtain(node)
+            }
+            if (idMatch && textMatch) {
+                idAndTextCount++
+                if (idAndTextUnique == null) {
+                    idAndTextUnique = AccessibilityNodeInfo.obtain(node)
+                }
             }
         }
-        return found
+
+        val chosen = exactIdBoundsText
+            ?: boundsAndText
+            ?: (if (idAndTextCount == 1) idAndTextUnique else null)
+
+        if (exactIdBoundsText !== chosen) safeRecycle(exactIdBoundsText)
+        if (boundsAndText !== chosen) safeRecycle(boundsAndText)
+        if (idAndTextUnique !== chosen) safeRecycle(idAndTextUnique)
+        return chosen
     }
 
     private fun collectTextsInternal(
         node: AccessibilityNodeInfo,
         out: MutableList<String>,
-        limit: Int
+        limit: Int,
+        depth: Int
     ) {
-        if (out.size >= limit) return
-        val text = node.text?.toString()?.trim()
-        if (!text.isNullOrEmpty() && !node.isPassword) {
-            out.add(text)
-        } else {
-            val desc = node.contentDescription?.toString()?.trim()
-            if (!desc.isNullOrEmpty() && !node.isPassword) {
-                out.add(desc)
+        if (out.size >= limit || depth > MAX_TRAVERSAL_DEPTH) return
+        if (!node.isPassword && node.isVisibleToUser) {
+            val text = node.text?.toString()?.trim()
+            if (!text.isNullOrEmpty()) {
+                out.add(text)
+            } else {
+                val desc = node.contentDescription?.toString()?.trim()
+                if (!desc.isNullOrEmpty()) {
+                    out.add(desc)
+                }
             }
         }
-        for (i in 0 until node.childCount) {
+        val childCount = node.childCount
+        for (i in 0 until childCount) {
             if (out.size >= limit) return
             val child = node.getChild(i) ?: continue
             try {
-                collectTextsInternal(child, out, limit)
+                collectTextsInternal(child, out, limit, depth + 1)
             } finally {
                 safeRecycle(child)
             }
         }
     }
 
-    private fun traverse(node: AccessibilityNodeInfo, visitor: (AccessibilityNodeInfo) -> Unit) {
-        visitor(node)
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            try {
-                traverse(child, visitor)
-            } finally {
-                safeRecycle(child)
+    private fun traverse(
+        node: AccessibilityNodeInfo,
+        maxNodes: Int = MAX_TRAVERSAL_NODES,
+        visitor: (AccessibilityNodeInfo) -> Unit
+    ) {
+        var visited = 0
+        fun walk(current: AccessibilityNodeInfo, depth: Int) {
+            if (visited >= maxNodes || depth > MAX_TRAVERSAL_DEPTH) return
+            visited++
+            visitor(current)
+            val count = current.childCount
+            for (i in 0 until count) {
+                if (visited >= maxNodes) return
+                val child = current.getChild(i) ?: continue
+                try {
+                    walk(child, depth + 1)
+                } finally {
+                    safeRecycle(child)
+                }
             }
         }
+        walk(node, 0)
     }
 
     private fun toRef(node: AccessibilityNodeInfo): UiNodeRef {
@@ -389,7 +532,8 @@ class SmartPasteAccessibilityService : AccessibilityService() {
             isEditable = node.isEditable,
             isEnabled = node.isEnabled,
             isScrollable = node.isScrollable,
-            boundsKey = "${rect.left},${rect.top},${rect.right},${rect.bottom}"
+            boundsKey = "${rect.left},${rect.top},${rect.right},${rect.bottom}",
+            isVisibleToUser = node.isVisibleToUser
         )
     }
 
@@ -426,6 +570,11 @@ class SmartPasteAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val MAX_TRAVERSAL_DEPTH = 32
+        private const val MAX_TRAVERSAL_NODES = 400
+        private const val MAX_SNAPSHOT_NODES = 250
+        private const val MAX_ANCESTOR_WALK = 6
+
         @Volatile
         var instance: SmartPasteAccessibilityService? = null
             private set

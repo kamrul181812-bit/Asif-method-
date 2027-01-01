@@ -146,6 +146,15 @@ class DashboardViewModel(
         automationEngine.startWorkflow(IslandSetupWorkflow())
     }
 
+    fun resumeIslandSetup(context: Context) {
+        refreshPermissions(context)
+        if (!_permSnapshot.value.accessibilityGranted) {
+            _needsAccessibilityFor.value = "Island Setup Automation"
+            return
+        }
+        automationEngine.startWorkflow(IslandSetupWorkflow())
+    }
+
     fun startWorkPlayStoreInstall(context: Context, onOpenInstallManagerWhenEmpty: () -> Unit) {
         refreshPermissions(context)
         if (uiState.value.installQueueCount == 0) {

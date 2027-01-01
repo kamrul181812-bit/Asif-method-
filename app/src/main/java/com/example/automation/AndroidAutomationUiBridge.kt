@@ -36,6 +36,8 @@ class AndroidAutomationUiBridge(context: Context) : AutomationUiBridge {
 
     override fun screenAllTexts(): List<String> = service?.collectVisibleTexts().orEmpty()
 
+    override fun snapshotNodes(): List<UiNodeRef> = service?.snapshotNodes().orEmpty()
+
     override fun findNodesByText(
         candidates: List<String>,
         exact: Boolean,

@@ -13,7 +13,8 @@ data class UiNodeRef(
     val isEditable: Boolean,
     val isEnabled: Boolean,
     val isScrollable: Boolean,
-    val boundsKey: String
+    val boundsKey: String,
+    val isVisibleToUser: Boolean = true
 )
 
 /**
@@ -68,6 +69,12 @@ interface AutomationUiBridge {
     fun activePackageName(): String?
     fun currentScreenSignature(): String
     fun screenAllTexts(): List<String>
+
+    /**
+     * Returns a lightweight snapshot of the current active window's UI nodes collected in
+     * one bounded traversal so workflows classify screens from a consistent tree state.
+     */
+    fun snapshotNodes(): List<UiNodeRef> = emptyList()
 
     fun findNodesByText(
         candidates: List<String>,

@@ -37,7 +37,7 @@ import org.robolectric.annotation.Config
 
 private class TestPassthroughCipher : ValueCipher {
     override fun encrypt(plaintext: String): String = "enc:$plaintext"
-    override fun decrypt(payload: String): String = payload.removePrefix("enc:")
+    override fun decrypt(ciphertext: String): String = ciphertext.removePrefix("enc:")
 }
 
 private class FakeAutomationBridge : AutomationUiBridge {
